@@ -1,52 +1,124 @@
 ---
-# Chuong 2 - Services (CIS RHEL 9 Benchmark v3.0.0, Level 1, Automated)
-# --- 2.1.15 Ensure telnet server services are not in use
-- name: 2.1.15 - Gỡ gói telnet-server
+# Chuong 2 - Services (CIS RHEL 9 Benchmark v3.0.0, Automated)
+# --- 2.1.15 Ensure telnet server services are not in use (Level 1) ---
+- name: 2.1.15 - Kiem tra unit telnet.socket
+  ansible.builtin.command: systemctl list-unit-files telnet.socket --no-legend
+  register: telnet_socket_unit
+  changed_when: false
+  failed_when: false
+  tags: [phase2, cis_2_1_15, level1]
+
+- name: 2.1.15 - Dung telnet.socket truoc khi go goi
+  ansible.builtin.systemd:
+    name: telnet.socket
+    state: stopped
+  when:
+    - not (cis_telnet_server_required_dep | bool)
+    - telnet_socket_unit.stdout | trim | length > 0
+  tags: [phase2, cis_2_1_15, level1]
+
+- name: 2.1.15 - Go goi telnet-server
   ansible.builtin.dnf:
     name: telnet-server
     state: absent
-  tags: [cis_2_1_15]
+  when: not (cis_telnet_server_required_dep | bool)
+  tags: [phase2, cis_2_1_15, level1]
 
-# --- 2.2.3 Ensure telnet client is not installed
-- name: 2.2.3 - Gỡ gói telnet (client)
+- name: 2.1.15 - Dung, tat va mask telnet.socket (neu giu goi vi dependency)
+  ansible.builtin.systemd:
+    name: telnet.socket
+    state: stopped
+    enabled: false
+    masked: true
+  when:
+    - cis_telnet_server_required_dep | bool
+    - telnet_socket_unit.stdout | trim | length > 0
+  tags: [phase2, cis_2_1_15, level1]
+
+# --- 2.2.3 Ensure telnet client is not installed (Level 1) ---
+- name: 2.2.3 - Go goi telnet (client)
   ansible.builtin.dnf:
     name: telnet
     state: absent
-  tags: [cis_2_2_3]
+  tags: [phase2, cis_2_2_3, level1]
 
-# --- 2.3.1 Ensure time synchronization is in use
-- name: 2.3.1 - Cài đặt chrony
+# --- 2.3.1 Ensure time synchronization is in use (Level 1) ---
+- name: 2.3.1 - Cai dat chrony
   ansible.builtin.dnf:
     name: chrony
     state: present
-  tags: [cis_2_3_1]
+  tags: [phase2, cis_2_3_1, level1]
 
-# --- 2.3.2 Ensure chrony is configured
-- name: 2.3.2 - Khai báo nguồn thời gian trong chrony.conf
+# --- 2.3.2 Ensure chrony is configured (Level 1) ---
+- name: 2.3.2 - Comment cac nguon server/pool ngoai danh sach phe duyet trong chrony.conf
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PY_BIN="$(command -v python3 || command -v /usr/libexec/platform-python)"
+    "$PY_BIN" - <<'PY'
+    import os, re, pathlib
+
+    approved = set(x.strip() for x in os.environ.get("CIS_APPROVED_NTP", "").split(",") if x.strip())
+    p = pathlib.Path("/etc/chrony.conf")
+    if not p.exists():
+        raise SystemExit(0)
+
+    lines = p.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+    new_lines = []
+    changed = False
+    pat = re.compile(r"^\s*(server|pool)\s+(\S+)")
+    for line in lines:
+        m = pat.match(line)
+        if m and m.group(2) not in approved:
+            new_lines.append("# CIS_UNAPPROVED: " + line)
+            changed = True
+        else:
+            new_lines.append(line)
+
+    if changed:
+        p.write_text("".join(new_lines), encoding="utf-8")
+        print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    CIS_APPROVED_NTP: "{{ cis_chrony_approved_sources | join(',') }}"
+  register: chrony_clean
+  changed_when: "'CHANGED' in chrony_clean.stdout"
+  notify: Restart chronyd
+  tags: [phase2, cis_2_3_2, level1]
+
+- name: 2.3.2 - Khai bao nguon thoi gian duoc phe duyet trong /etc/chrony.conf
   ansible.builtin.lineinfile:
     path: /etc/chrony.conf
-    regexp: '^(pool|server)\s+'
-    line: pool 2.rhel.pool.ntp.org iburst
-  register: chrony_conf
-  tags: [cis_2_3_2]
+    regexp: '^\s*{{ item.split()[0] }}\s+{{ item.split()[1] | regex_escape }}(\s|$)'
+    line: "{{ item }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ cis_chrony_sources }}"
+  notify: Restart chronyd
+  tags: [phase2, cis_2_3_2, level1]
 
-- name: 2.3.2 - Bật chronyd, khởi động lại nếu cấu hình thay đổi
-  ansible.builtin.service:
+- name: 2.3.2 - Bat va chay chronyd (unmask neu bi mask)
+  ansible.builtin.systemd:
     name: chronyd
-    state: "{{ 'restarted' if chrony_conf.changed else 'started' }}"
+    masked: false
+    state: started
     enabled: true
-  tags: [cis_2_3_2]
+  tags: [phase2, cis_2_3_2, level1]
 
-# --- 2.4.1.1 Ensure cron daemon is enabled and active
-- name: 2.4.1.1 - Cài cronie
+# --- 2.4.1.1 Ensure cron daemon is enabled and active (Level 1) ---
+- name: 2.4.1.1 - Cai cronie
   ansible.builtin.dnf:
     name: cronie
     state: present
-  tags: [cis_2_4_1_1]
+  tags: [phase2, cis_2_4_1_1, level1]
 
-- name: 2.4.1.1 - Bật và chạy crond
-  ansible.builtin.service:
+- name: 2.4.1.1 - Unmask, bat va chay crond
+  ansible.builtin.systemd:
     name: crond
+    masked: false
     state: started
     enabled: true
-  tags: [cis_2_4_1_1]
+  tags: [phase2, cis_2_4_1_1, level1]

@@ -1,0 +1,17 @@
+---
+- name: Reload auditd
+  ansible.builtin.command: service auditd reload
+  changed_when: false
+
+- name: Load audit rules
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if auditctl -s 2>/dev/null | grep -Eq '^enabled\s+2\b'; then
+      echo "AUDIT_LOCKED_REBOOT_REQUIRED"
+    else
+      augenrules --load
+    fi
+  args:
+    executable: /bin/bash
+  register: audit_load_res
+  changed_when: false

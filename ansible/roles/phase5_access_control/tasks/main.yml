@@ -1,64 +1,306 @@
 ---
-# Chuong 5 - Access Control (CIS RHEL 9 Benchmark v3.0.0, Level 1, Automated)
-# --- 5.1.20 Ensure sshd PermitEmptyPasswords is disabled
-- name: 5.1.20 - Đặt PermitEmptyPasswords no (drop-in sshd_config.d)
+# Chuong 5 - Access Control (CIS RHEL 9 Benchmark v3.0.0, Automated)
+# --- 5.1.20 Ensure sshd PermitEmptyPasswords is disabled (Level 1) ---
+- name: 5.1.20 - Comment PermitEmptyPasswords sai truoc dong Include trong /etc/ssh/sshd_config
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PY_BIN="$(command -v python3 || command -v /usr/libexec/platform-python)"
+    "$PY_BIN" - <<'PY'
+    import re, pathlib
+
+    p = pathlib.Path("/etc/ssh/sshd_config")
+    if not p.exists():
+        raise SystemExit(0)
+
+    lines = p.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+    new_lines = []
+    changed = False
+    seen_include = False
+    pat_inc = re.compile(r"^\s*Include\b", re.IGNORECASE)
+    pat_dir = re.compile(r"^\s*PermitEmptyPasswords\s+(\S+)", re.IGNORECASE)
+
+    for line in lines:
+        if pat_inc.match(line):
+            seen_include = True
+        m = pat_dir.match(line)
+        if m and not seen_include and m.group(1).lower() != "no":
+            new_lines.append("# CIS_OVERRIDDEN: " + line)
+            changed = True
+        else:
+            new_lines.append(line)
+
+    if changed:
+        p.write_text("".join(new_lines), encoding="utf-8")
+        print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  register: ssh_empty_main
+  changed_when: "'CHANGED' in ssh_empty_main.stdout"
+  notify: Reload sshd
+  tags: [phase5, cis_5_1_20, level1]
+
+- name: 5.1.20 - Dat PermitEmptyPasswords no (drop-in sshd_config.d)
   ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config.d/00-cis-hardening.conf
+    path: "{{ cis_sshd_dropin_file }}"
     regexp: '^\s*PermitEmptyPasswords\s'
     line: PermitEmptyPasswords no
     create: true
     owner: root
     group: root
     mode: "0600"
-  register: ssh_empty
-  tags: [cis_5_1_20]
+  notify: Reload sshd
+  tags: [phase5, cis_5_1_20, level1]
 
-- name: 5.1.20 - Kiểm tra cú pháp rồi nạp lại sshd khi có thay đổi
-  ansible.builtin.shell: /usr/sbin/sshd -t && systemctl reload sshd
-  when: ssh_empty.changed
-  tags: [cis_5_1_20]
+# --- 5.1.21 Ensure sshd PermitRootLogin is disabled (Level 1) ---
+- name: 5.1.21 - Comment PermitRootLogin sai truoc dong Include trong /etc/ssh/sshd_config
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PY_BIN="$(command -v python3 || command -v /usr/libexec/platform-python)"
+    "$PY_BIN" - <<'PY'
+    import re, pathlib
 
-# --- 5.1.21 Ensure sshd PermitRootLogin is disabled
-- name: 5.1.21 - Đặt PermitRootLogin no (drop-in sshd_config.d)
+    p = pathlib.Path("/etc/ssh/sshd_config")
+    if not p.exists():
+        raise SystemExit(0)
+
+    lines = p.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+    new_lines = []
+    changed = False
+    seen_include = False
+    pat_inc = re.compile(r"^\s*Include\b", re.IGNORECASE)
+    pat_dir = re.compile(r"^\s*PermitRootLogin\s+(\S+)", re.IGNORECASE)
+
+    for line in lines:
+        if pat_inc.match(line):
+            seen_include = True
+        m = pat_dir.match(line)
+        if m and not seen_include and m.group(1).lower() != "no":
+            new_lines.append("# CIS_OVERRIDDEN: " + line)
+            changed = True
+        else:
+            new_lines.append(line)
+
+    if changed:
+        p.write_text("".join(new_lines), encoding="utf-8")
+        print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  register: ssh_root_main
+  changed_when: "'CHANGED' in ssh_root_main.stdout"
+  notify: Reload sshd
+  tags: [phase5, cis_5_1_21, level1]
+
+- name: 5.1.21 - Dat PermitRootLogin no (drop-in sshd_config.d)
   ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config.d/00-cis-hardening.conf
+    path: "{{ cis_sshd_dropin_file }}"
     regexp: '^\s*PermitRootLogin\s'
     line: PermitRootLogin no
     create: true
     owner: root
     group: root
     mode: "0600"
-  register: ssh_root
-  tags: [cis_5_1_21]
+  notify: Reload sshd
+  tags: [phase5, cis_5_1_21, level1]
 
-- name: 5.1.21 - Kiểm tra cú pháp rồi nạp lại sshd khi có thay đổi
-  ansible.builtin.shell: /usr/sbin/sshd -t && systemctl reload sshd
-  when: ssh_root.changed
-  tags: [cis_5_1_21]
+# --- 5.2.4 Ensure sudo commands use pty (Level 1) ---
+- name: 5.2.4 - Loai bo Defaults !use_pty ghi de trong /etc/sudoers va /etc/sudoers.d
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PY_BIN="$(command -v python3 || command -v /usr/libexec/platform-python)"
+    "$PY_BIN" - <<'PY'
+    import os, re, shutil, subprocess, tempfile, pathlib
 
-# --- 5.2.4 Ensure sudo commands use pty
-- name: 5.2.4 - Bật Defaults use_pty cho sudo
+    targets = [pathlib.Path("/etc/sudoers")]
+    d = pathlib.Path("/etc/sudoers.d")
+    if d.is_dir():
+        for entry in sorted(d.iterdir()):
+            if entry.is_file() and "." not in entry.name and not entry.name.endswith("~"):
+                targets.append(entry)
+
+    standalone_pat = re.compile(r"^\s*Defaults(?:[:@>!]\S+)?\s+!use_pty\s*(?:#.*)?$")
+    inline_after_pat = re.compile(r",\s*!use_pty(?=(?:\s|,|#|$))")
+    inline_before_pat = re.compile(r"(\s)!use_pty\s*,\s*")
+
+    for f in targets:
+        if not f.exists():
+            continue
+        orig = f.read_text(encoding="utf-8", errors="ignore")
+        new_lines = []
+        file_changed = False
+        for line in orig.splitlines(keepends=True):
+            if line.lstrip().startswith("#"):
+                new_lines.append(line)
+                continue
+            if standalone_pat.match(line):
+                new_lines.append("# CIS_REMOVED: " + line)
+                file_changed = True
+                continue
+            updated = line
+            if re.match(r"^\s*Defaults\b", updated):
+                updated2 = inline_after_pat.sub("", updated)
+                updated2 = inline_before_pat.sub(r"\1", updated2)
+                if updated2 != updated:
+                    updated = updated2
+                    file_changed = True
+            new_lines.append(updated)
+
+        if file_changed:
+            st = f.stat()
+            fd, tmp_path = tempfile.mkstemp(prefix="visudo_cis_")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as tf:
+                    tf.write("".join(new_lines))
+                res = subprocess.run(["/usr/sbin/visudo", "-cf", tmp_path], capture_output=True, text=True)
+                if res.returncode != 0:
+                    raise RuntimeError(f"visudo failed for {f}: {res.stderr}")
+                os.chmod(tmp_path, st.st_mode & 0o777)
+                os.chown(tmp_path, st.st_uid, st.st_gid)
+                shutil.move(tmp_path, str(f))
+                print(f"CHANGED:{f}")
+            finally:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+    PY
+  args:
+    executable: /bin/bash
+  register: sudo_pty_cleanup
+  changed_when: "'CHANGED:' in sudo_pty_cleanup.stdout"
+  tags: [phase5, cis_5_2_4, level1]
+
+- name: 5.2.4 - Go tep cu 00-cis-use-pty neu ton tai (tranh nham thu tu last-match)
+  ansible.builtin.file:
+    path: /etc/sudoers.d/00-cis-use-pty
+    state: absent
+  tags: [phase5, cis_5_2_4, level1]
+
+- name: 5.2.4 - Bat Defaults use_pty cho sudo tai file cuoi lexical (last-match)
   ansible.builtin.copy:
-    dest: /etc/sudoers.d/00-cis-use-pty
+    dest: "{{ cis_sudo_pty_file }}"
     content: "Defaults use_pty\n"
     owner: root
     group: root
     mode: "0440"
     validate: /usr/sbin/visudo -cf %s
-  tags: [cis_5_2_4]
+  tags: [phase5, cis_5_2_4, level1]
 
-# --- 5.3.3.1.1 Ensure password failed attempts lockout is configured
-- name: 5.3.3.1.1 - Đặt deny = 5 trong faillock.conf
+# --- 5.3.3.1.1 Ensure password failed attempts lockout is configured (Level 1) ---
+- name: 5.3.3.1.1 - Dat deny = {{ cis_faillock_deny }} trong /etc/security/faillock.conf
   ansible.builtin.lineinfile:
     path: /etc/security/faillock.conf
     regexp: '^\s*#?\s*deny\s*='
-    line: deny = 5
-  tags: [cis_5_3_3_1_1]
+    line: "deny = {{ cis_faillock_deny }}"
+  tags: [phase5, cis_5_3_3_1_1, level1]
 
-# --- 5.3.3.2.2 Ensure password length is configured
-- name: 5.3.3.2.2 - Đặt minlen = 14 trong pwquality.conf
+- name: 5.3.3.1.1 - Go tham so deny ghi de tren pam_faillock trong custom authselect profile (neu co)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    [ -f /etc/authselect/authselect.conf ] || exit 0
+    custom_dir=$(head -1 /etc/authselect/authselect.conf | grep '^custom/' || true)
+    [ -n "$custom_dir" ] || exit 0
+    changed=0
+    for l_pam_file in system-auth password-auth; do
+      target="/etc/authselect/${custom_dir}/${l_pam_file}"
+      [ -f "$target" ] || continue
+      if grep -Pq '^\s*auth\s+(requisite|required|sufficient)\s+pam_faillock\.so.*\s+deny\s*=\s*(0|[6-9]|[1-9][0-9]+)\b' "$target"; then
+        sed -ri 's/(^\s*auth\s+(requisite|required|sufficient)\s+pam_faillock\.so.*)(\s+deny\s*=\s*\S+)(.*$)/\1\4/' "$target"
+        changed=1
+      fi
+    done
+    if [ "$changed" -eq 1 ]; then
+      authselect apply-changes
+      echo "CHANGED"
+    fi
+  args:
+    executable: /bin/bash
+  register: faillock_pam_clean
+  changed_when: "'CHANGED' in faillock_pam_clean.stdout"
+  tags: [phase5, cis_5_3_3_1_1, level1]
+
+# --- 5.3.3.2.2 Ensure password length is configured (Level 1) ---
+- name: 5.3.3.2.2 - Comment minlen < {{ cis_pwquality_minlen }} trong pwquality.conf.d
+  ansible.builtin.shell: |
+    set -euo pipefail
+    [ -d /etc/security/pwquality.conf.d ] || exit 0
+    PY_BIN="$(command -v python3 || command -v /usr/libexec/platform-python)"
+    CIS_MINLEN="{{ cis_pwquality_minlen }}" "$PY_BIN" - <<'PY'
+    import os, re, pathlib
+
+    minlen = int(os.environ["CIS_MINLEN"])
+    d = pathlib.Path("/etc/security/pwquality.conf.d")
+    pat = re.compile(r"^\s*minlen\s*=\s*(\d+)")
+    for f in sorted(d.glob("*.conf")):
+        if not f.is_file():
+            continue
+        lines = f.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+        new_lines = []
+        changed = False
+        for line in lines:
+            m = pat.match(line)
+            if m and int(m.group(1)) < minlen:
+                new_lines.append("# CIS_OVERRIDDEN: " + line)
+                changed = True
+            else:
+                new_lines.append(line)
+        if changed:
+            f.write_text("".join(new_lines), encoding="utf-8")
+            print(f"CHANGED:{f}")
+    PY
+  args:
+    executable: /bin/bash
+  register: pwq_dropin_clean
+  changed_when: "'CHANGED:' in pwq_dropin_clean.stdout"
+  tags: [phase5, cis_5_3_3_2_2, level1]
+
+- name: 5.3.3.2.2 - Dat minlen = {{ cis_pwquality_minlen }} trong /etc/security/pwquality.conf
   ansible.builtin.lineinfile:
     path: /etc/security/pwquality.conf
     regexp: '^\s*#?\s*minlen\s*='
-    line: minlen = 14
-  tags: [cis_5_3_3_2_2]
+    line: "minlen = {{ cis_pwquality_minlen }}"
+  tags: [phase5, cis_5_3_3_2_2, level1]
+
+- name: 5.3.3.2.2 - Go tham so minlen < {{ cis_pwquality_minlen }} ghi de tren pam_pwquality trong custom authselect profile (neu co)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    [ -f /etc/authselect/authselect.conf ] || exit 0
+    custom_dir=$(head -1 /etc/authselect/authselect.conf | grep '^custom/' || true)
+    [ -n "$custom_dir" ] || exit 0
+    PY_BIN="$(command -v python3 || command -v /usr/libexec/platform-python)"
+    changed=$(CIS_MINLEN="{{ cis_pwquality_minlen }}" CUSTOM_DIR="$custom_dir" "$PY_BIN" - <<'PY'
+    import os, re, pathlib
+
+    minlen = int(os.environ["CIS_MINLEN"])
+    base = pathlib.Path("/etc/authselect") / os.environ["CUSTOM_DIR"]
+    pat = re.compile(r"^(\s*password\s+(?:requisite|required|sufficient)\s+pam_pwquality\.so.*?)(\s+minlen\s*=\s*(\d+))(.*)$")
+    any_changed = False
+    for name in ("system-auth", "password-auth"):
+        f = base / name
+        if not f.is_file():
+            continue
+        lines = f.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+        out = []
+        ch = False
+        for line in lines:
+            m = pat.match(line.rstrip("\r\n"))
+            if m and int(m.group(3)) < minlen:
+                ending = "\n" if line.endswith("\n") else ""
+                out.append(m.group(1) + m.group(4) + ending)
+                ch = True
+            else:
+                out.append(line)
+        if ch:
+            f.write_text("".join(out), encoding="utf-8")
+            any_changed = True
+    print("1" if any_changed else "0")
+    PY
+    )
+    if [ "$changed" = "1" ]; then
+      authselect apply-changes
+      echo "CHANGED"
+    fi
+  args:
+    executable: /bin/bash
+  register: pwq_pam_clean
+  changed_when: "'CHANGED' in pwq_pam_clean.stdout"
+  tags: [phase5, cis_5_3_3_2_2, level1]

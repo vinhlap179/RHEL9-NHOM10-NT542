@@ -1,14 +1,72 @@
 ---
-# Chuong 3 - Network (CIS RHEL 9 Benchmark v3.0.0, Level 1, Automated)
-# --- 3.1.3 Ensure bluetooth services are not in use
-- name: 3.1.3 - Gỡ gói bluez
+# Chuong 3 - Network (CIS RHEL 9 Benchmark v3.0.0, Automated)
+# --- 3.1.3 Ensure bluetooth services are not in use (Level 1 Server / Level 2 Workstation) ---
+- name: 3.1.3 - Kiem tra unit bluetooth.service
+  ansible.builtin.command: systemctl list-unit-files bluetooth.service --no-legend
+  register: bluetooth_unit
+  changed_when: false
+  failed_when: false
+  tags: [phase3, cis_3_1_3, level1]
+
+- name: 3.1.3 - Dung bluetooth.service truoc khi go bluez
+  ansible.builtin.systemd:
+    name: bluetooth.service
+    state: stopped
+  when:
+    - not (cis_bluez_required_dep | bool)
+    - bluetooth_unit.stdout | trim | length > 0
+  tags: [phase3, cis_3_1_3, level1]
+
+- name: 3.1.3 - Go goi bluez
   ansible.builtin.dnf:
     name: bluez
     state: absent
-  tags: [cis_3_1_3]
+  when: not (cis_bluez_required_dep | bool)
+  tags: [phase3, cis_3_1_3, level1]
 
-# --- 3.3.1.1 Ensure net.ipv4.ip_forward is configured
-- name: 3.3.1.1 - Đặt net.ipv4.ip_forward = 0
+- name: 3.1.3 - Dung, tat va mask bluetooth.service (neu giu goi vi dependency)
+  ansible.builtin.systemd:
+    name: bluetooth.service
+    state: stopped
+    enabled: false
+    masked: true
+  when:
+    - cis_bluez_required_dep | bool
+    - bluetooth_unit.stdout | trim | length > 0
+  tags: [phase3, cis_3_1_3, level1]
+
+# --- 3.3.1.1 Ensure net.ipv4.ip_forward is configured (Level 2 Server / Level 1 Workstation) ---
+- name: 3.3.1.1 - Vo hieu hoa cac dong net.ipv4.ip_forward sai trong sysctl config
+  ansible.builtin.shell: |
+    set -euo pipefail
+    files=("/etc/sysctl.conf")
+    if [ -d /etc/sysctl.d ]; then
+      while IFS= read -r -d '' f; do
+        files+=("$f")
+      done < <(find /etc/sysctl.d -maxdepth 1 -type f -name '*.conf' -print0 2>/dev/null)
+    fi
+    for f in "${files[@]}"; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      if awk '
+        /^[[:space:]]*net\.ipv4\.ip_forward[[:space:]]*=/ {
+          val=$0; sub(/^[^=]*=/, "", val); sub(/#.*/, "", val); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+          if (val != "0") exit 0
+        }
+        END { exit 1 }
+      ' "$f"; then
+        sed -ri '/^\s*net\.ipv4\.ip_forward\s*=/ {
+          /^\s*net\.ipv4\.ip_forward\s*=\s*0(\s*(#.*)?)?$/! s/^/# CIS_OVERRIDDEN: /
+        }' "$f"
+        echo "CHANGED:$f"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: ipforward_cleanup
+  changed_when: "'CHANGED:' in ipforward_cleanup.stdout"
+  tags: [phase3, cis_3_3_1_1, level2]
+
+- name: 3.3.1.1 - Dat net.ipv4.ip_forward = 0
   ansible.posix.sysctl:
     name: net.ipv4.ip_forward
     value: "0"
@@ -16,10 +74,40 @@
     sysctl_set: true
     reload: true
     state: present
-  tags: [cis_3_3_1_1]
+  tags: [phase3, cis_3_3_1_1, level2]
 
-# --- 3.3.1.12 Ensure net.ipv4.conf.all.rp_filter is configured
-- name: 3.3.1.12 - Đặt net.ipv4.conf.all.rp_filter = 1
+# --- 3.3.1.12 Ensure net.ipv4.conf.all.rp_filter is configured (Level 1) ---
+- name: 3.3.1.12 - Vo hieu hoa cac dong net.ipv4.conf.all.rp_filter sai trong sysctl config
+  ansible.builtin.shell: |
+    set -euo pipefail
+    files=("/etc/sysctl.conf")
+    if [ -d /etc/sysctl.d ]; then
+      while IFS= read -r -d '' f; do
+        files+=("$f")
+      done < <(find /etc/sysctl.d -maxdepth 1 -type f -name '*.conf' -print0 2>/dev/null)
+    fi
+    for f in "${files[@]}"; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      if awk '
+        /^[[:space:]]*net\.ipv4\.conf\.all\.rp_filter[[:space:]]*=/ {
+          val=$0; sub(/^[^=]*=/, "", val); sub(/#.*/, "", val); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+          if (val != "1") exit 0
+        }
+        END { exit 1 }
+      ' "$f"; then
+        sed -ri '/^\s*net\.ipv4\.conf\.all\.rp_filter\s*=/ {
+          /^\s*net\.ipv4\.conf\.all\.rp_filter\s*=\s*1(\s*(#.*)?)?$/! s/^/# CIS_OVERRIDDEN: /
+        }' "$f"
+        echo "CHANGED:$f"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: rpfilter_cleanup
+  changed_when: "'CHANGED:' in rpfilter_cleanup.stdout"
+  tags: [phase3, cis_3_3_1_12, level1]
+
+- name: 3.3.1.12 - Dat net.ipv4.conf.all.rp_filter = 1
   ansible.posix.sysctl:
     name: net.ipv4.conf.all.rp_filter
     value: "1"
@@ -27,10 +115,40 @@
     sysctl_set: true
     reload: true
     state: present
-  tags: [cis_3_3_1_12]
+  tags: [phase3, cis_3_3_1_12, level1]
 
-# --- 3.3.1.18 Ensure net.ipv4.tcp_syncookies is configured
-- name: 3.3.1.18 - Đặt net.ipv4.tcp_syncookies = 1
+# --- 3.3.1.18 Ensure net.ipv4.tcp_syncookies is configured (Level 1) ---
+- name: 3.3.1.18 - Vo hieu hoa cac dong net.ipv4.tcp_syncookies sai trong sysctl config
+  ansible.builtin.shell: |
+    set -euo pipefail
+    files=("/etc/sysctl.conf")
+    if [ -d /etc/sysctl.d ]; then
+      while IFS= read -r -d '' f; do
+        files+=("$f")
+      done < <(find /etc/sysctl.d -maxdepth 1 -type f -name '*.conf' -print0 2>/dev/null)
+    fi
+    for f in "${files[@]}"; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      if awk '
+        /^[[:space:]]*net\.ipv4\.tcp_syncookies[[:space:]]*=/ {
+          val=$0; sub(/^[^=]*=/, "", val); sub(/#.*/, "", val); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+          if (val != "1") exit 0
+        }
+        END { exit 1 }
+      ' "$f"; then
+        sed -ri '/^\s*net\.ipv4\.tcp_syncookies\s*=/ {
+          /^\s*net\.ipv4\.tcp_syncookies\s*=\s*1(\s*(#.*)?)?$/! s/^/# CIS_OVERRIDDEN: /
+        }' "$f"
+        echo "CHANGED:$f"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: syncookies_cleanup
+  changed_when: "'CHANGED:' in syncookies_cleanup.stdout"
+  tags: [phase3, cis_3_3_1_18, level1]
+
+- name: 3.3.1.18 - Dat net.ipv4.tcp_syncookies = 1
   ansible.posix.sysctl:
     name: net.ipv4.tcp_syncookies
     value: "1"
@@ -38,4 +156,4 @@
     sysctl_set: true
     reload: true
     state: present
-  tags: [cis_3_3_1_18]
+  tags: [phase3, cis_3_3_1_18, level1]

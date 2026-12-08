@@ -1,0 +1,518 @@
+---
+# =============================================================================
+# Bien cau hinh tap trung cho 31 muc CIS RHEL 9 Benchmark v3.0.0 (Automated)
+# Pham vi: 25 muc Level 1 Server + 6 muc Level 2 Server (1.3.1.5, 3.3.1.1, 4.1.10, 6.2.1.4, 6.2.2.2, 6.2.3.2)
+# =============================================================================
+
+# --- Phase 1: Initial Setup ---
+cis_selinux_policy: targeted
+cis_crypto_policy: DEFAULT
+
+# --- Phase 2: Services ---
+cis_telnet_server_required_dep: false
+cis_chrony_approved_sources:
+  - "2.rhel.pool.ntp.org"
+cis_chrony_sources:
+  - "pool 2.rhel.pool.ntp.org iburst"
+
+# --- Phase 3: Network ---
+cis_bluez_required_dep: false
+
+# --- Phase 4: Host Based Firewall ---
+cis_firewalld_log_denied: all
+cis_firewalld_allowed_log_denied:
+  - "all"
+  - "unicast"
+  - "broadcast"
+  - "multicast"
+
+# --- Phase 5: Access Control ---
+cis_sshd_dropin_file: /etc/ssh/sshd_config.d/00-cis-hardening.conf
+cis_sudo_pty_file: /etc/sudoers.d/99-cis-use-pty
+cis_faillock_deny: 5
+cis_pwquality_minlen: 14
+
+# --- Phase 6: Logging and Auditing ---
+cis_audit_max_log_file_action: keep_logs
+cis_audit_user_emulation_file: /etc/audit/rules.d/50-user_emulation.rules
+cis_skip_aide_init: false
+cis_aide_cron_minute: "0"
+cis_aide_cron_hour: "5"
+cis_aide_cron_job: /usr/sbin/aide --check
+
+# --- OpenSCAP Integration ---
+cis_openscap_datastream: /usr/share/xml/scap/ssg/content/ssg-rhel9-ds.xml
+# Profile Server L2 bao trum ca 25 muc L1 + 6 muc L2; tuy chon chi L1:
+# xccdf_org.ssgproject.content_profile_cis_server_l1
+cis_openscap_profile: xccdf_org.ssgproject.content_profile_cis
+cis_openscap_auto_install: true
+cis_openscap_ignore_install_error: true
+
+# --- Drift Simulation & Verification ---
+cis_drift_include_crypto: true
+cis_drift_install_packages: false
+cis_verify_strict: false
+
+# --- Metadata day du 31 muc CIS RHEL 9 v3.0.0 ---
+cis_controls:
+  # Phase 1: Initial Setup (4)
+  - id: "1.2.1.2"
+    tag: "cis_1_2_1_2"
+    phase: 1
+    phase_tag: "phase1"
+    phase_name: "Initial Setup"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 142
+    title: "Ensure gpgcheck is configured"
+    expected: "gpgcheck=1 trong dnf.conf va khong co repo nao dat gpgcheck=0/false/no"
+    ssg_rule_hints:
+      - "ensure_gpgcheck_globally_activated"
+      - "ensure_gpgcheck_never_disabled"
+      - "ensure_gpgcheck_local_packages"
+
+  - id: "1.3.1.5"
+    tag: "cis_1_3_1_5"
+    phase: 1
+    phase_tag: "phase1"
+    phase_name: "Initial Setup"
+    level: "L2"
+    level_tag: "level2"
+    level_note: "L2 Server / L2 Workstation"
+    pdf_page: 168
+    title: "Ensure the SELinux mode is enforcing"
+    expected: "SELINUX=enforcing trong /etc/selinux/config va getenforce = Enforcing"
+    ssg_rule_hints:
+      - "selinux_state"
+      - "selinux_policytype"
+
+  - id: "1.5.6"
+    tag: "cis_1_5_6"
+    phase: 1
+    phase_tag: "phase1"
+    phase_name: "Initial Setup"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 213
+    title: "Ensure kernel.randomize_va_space is configured"
+    expected: "kernel.randomize_va_space = 2 (runtime va cau hinh sysctl hieu luc)"
+    ssg_rule_hints:
+      - "sysctl_kernel_randomize_va_space"
+
+  - id: "1.6.1"
+    tag: "cis_1_6_1"
+    phase: 1
+    phase_tag: "phase1"
+    phase_name: "Initial Setup"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 233
+    title: "Ensure system wide crypto policy is not legacy"
+    expected: "/etc/crypto-policies/config va update-crypto-policies --show khong la LEGACY"
+    ssg_rule_hints:
+      - "configure_crypto_policy"
+
+  # Phase 2: Services (5)
+  - id: "2.1.15"
+    tag: "cis_2_1_15"
+    phase: 2
+    phase_tag: "phase2"
+    phase_name: "Services"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 338
+    title: "Ensure telnet server services are not in use"
+    expected: "telnet-server chua cai (hoac telnet.socket khong enabled va khong active)"
+    ssg_rule_hints:
+      - "package_telnet-server_removed"
+      - "service_telnet_disabled"
+
+  - id: "2.2.3"
+    tag: "cis_2_2_3"
+    phase: 2
+    phase_tag: "phase2"
+    phase_name: "Services"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 370
+    title: "Ensure telnet client is not installed"
+    expected: "Goi telnet chua duoc cai dat"
+    ssg_rule_hints:
+      - "package_telnet_removed"
+
+  - id: "2.3.1"
+    tag: "cis_2_3_1"
+    phase: 2
+    phase_tag: "phase2"
+    phase_name: "Services"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 375
+    title: "Ensure time synchronization is in use"
+    expected: "Goi chrony da duoc cai dat"
+    ssg_rule_hints:
+      - "package_chrony_installed"
+      - "service_chronyd_enabled"
+
+  - id: "2.3.2"
+    tag: "cis_2_3_2"
+    phase: 2
+    phase_tag: "phase2"
+    phase_name: "Services"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 377
+    title: "Ensure chrony is configured"
+    expected: "Co it nhat 1 server/pool thuoc danh sach phe duyet (2.rhel.pool.ntp.org) va khong co nguon la"
+    ssg_rule_hints:
+      - "chronyd_specify_remote_server"
+      - "chronyd_or_ntpd_specify_remote_server"
+
+  - id: "2.4.1.1"
+    tag: "cis_2_4_1_1"
+    phase: 2
+    phase_tag: "phase2"
+    phase_name: "Services"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 383
+    title: "Ensure cron daemon is enabled and active"
+    expected: "crond.service o trang thai enabled va active"
+    ssg_rule_hints:
+      - "service_crond_enabled"
+
+  # Phase 3: Network (4)
+  - id: "3.1.3"
+    tag: "cis_3_1_3"
+    phase: 3
+    phase_tag: "phase3"
+    phase_name: "Network"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L2 Workstation"
+    pdf_page: 416
+    title: "Ensure bluetooth services are not in use"
+    expected: "bluez chua cai (hoac bluetooth.service khong enabled va khong active)"
+    ssg_rule_hints:
+      - "package_bluez_removed"
+      - "service_bluetooth_disabled"
+
+  - id: "3.3.1.1"
+    tag: "cis_3_3_1_1"
+    phase: 3
+    phase_tag: "phase3"
+    phase_name: "Network"
+    level: "L2"
+    level_tag: "level2"
+    level_note: "L1 Workstation / L2 Server"
+    pdf_page: 444
+    title: "Ensure net.ipv4.ip_forward is configured"
+    expected: "net.ipv4.ip_forward = 0 (runtime va cau hinh sysctl hieu luc)"
+    ssg_rule_hints:
+      - "sysctl_net_ipv4_ip_forward"
+
+  - id: "3.3.1.12"
+    tag: "cis_3_3_1_12"
+    phase: 3
+    phase_tag: "phase3"
+    phase_name: "Network"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 488
+    title: "Ensure net.ipv4.conf.all.rp_filter is configured"
+    expected: "net.ipv4.conf.all.rp_filter = 1 (runtime va cau hinh sysctl hieu luc)"
+    ssg_rule_hints:
+      - "sysctl_net_ipv4_conf_all_rp_filter"
+
+  - id: "3.3.1.18"
+    tag: "cis_3_3_1_18"
+    phase: 3
+    phase_tag: "phase3"
+    phase_name: "Network"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 512
+    title: "Ensure net.ipv4.tcp_syncookies is configured"
+    expected: "net.ipv4.tcp_syncookies = 1 (runtime va cau hinh sysctl hieu luc)"
+    ssg_rule_hints:
+      - "sysctl_net_ipv4_tcp_syncookies"
+
+  # Phase 4: Host Based Firewall (4)
+  - id: "4.1.1"
+    tag: "cis_4_1_1"
+    phase: 4
+    phase_tag: "phase4"
+    phase_name: "Host Based Firewall"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 559
+    title: "Ensure firewalld is installed"
+    expected: "Goi firewalld da duoc cai dat"
+    ssg_rule_hints:
+      - "package_firewalld_installed"
+
+  - id: "4.1.3"
+    tag: "cis_4_1_3"
+    phase: 4
+    phase_tag: "phase4"
+    phase_name: "Host Based Firewall"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 563
+    title: "Ensure firewalld.service is configured"
+    expected: "firewalld.service o trang thai enabled va active"
+    ssg_rule_hints:
+      - "service_firewalld_enabled"
+
+  - id: "4.1.9"
+    tag: "cis_4_1_9"
+    phase: 4
+    phase_tag: "phase4"
+    phase_name: "Host Based Firewall"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 577
+    title: "Ensure conflicting firewall utilities are not in use with firewalld"
+    expected: "nftables.service khong enabled/active; iptables-services va ufw chua cai"
+    ssg_rule_hints:
+      - "service_nftables_disabled"
+      - "package_iptables_removed"
+
+  - id: "4.1.10"
+    tag: "cis_4_1_10"
+    phase: 4
+    phase_tag: "phase4"
+    phase_name: "Host Based Firewall"
+    level: "L2"
+    level_tag: "level2"
+    level_note: "L2 Server / L2 Workstation"
+    pdf_page: 579
+    title: "Ensure firewalld logs denied packets"
+    expected: "firewall-cmd --get-log-denied la all/unicast/broadcast/multicast (khac off)"
+    ssg_rule_hints:
+      - "firewalld_log_denied"
+
+  # Phase 5: Access Control (5)
+  - id: "5.1.20"
+    tag: "cis_5_1_20"
+    phase: 5
+    phase_tag: "phase5"
+    phase_name: "Access Control"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 633
+    title: "Ensure sshd PermitEmptyPasswords is disabled"
+    expected: "sshd -T tra ve permitemptypasswords no (bao gom ngu canh Match neu co)"
+    ssg_rule_hints:
+      - "sshd_disable_empty_passwords"
+
+  - id: "5.1.21"
+    tag: "cis_5_1_21"
+    phase: 5
+    phase_tag: "phase5"
+    phase_name: "Access Control"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 635
+    title: "Ensure sshd PermitRootLogin is disabled"
+    expected: "sshd -T tra ve permitrootlogin no (bao gom ngu canh Match neu co)"
+    ssg_rule_hints:
+      - "sshd_disable_root_login"
+
+  - id: "5.2.4"
+    tag: "cis_5_2_4"
+    phase: 5
+    phase_tag: "phase5"
+    phase_name: "Access Control"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 648
+    title: "Ensure sudo commands use pty"
+    expected: "Co Defaults use_pty va khong co !use_pty trong /etc/sudoers, /etc/sudoers.d/"
+    ssg_rule_hints:
+      - "sudo_require_reauthentication"
+      - "sudo_add_use_pty"
+
+  - id: "5.3.3.1.1"
+    tag: "cis_5_3_3_1_1"
+    phase: 5
+    phase_tag: "phase5"
+    phase_name: "Access Control"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 696
+    title: "Ensure password failed attempts lockout is configured"
+    expected: "deny = 1..5 trong faillock.conf va khong co deny=0/>5 ghi de trong PAM"
+    ssg_rule_hints:
+      - "accounts_passwords_pam_faillock_deny"
+
+  - id: "5.3.3.2.2"
+    tag: "cis_5_3_3_2_2"
+    phase: 5
+    phase_tag: "phase5"
+    phase_name: "Access Control"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 709
+    title: "Ensure password length is configured"
+    expected: "minlen >= 14 trong pwquality.conf(.d) va khong co minlen < 14 ghi de trong PAM"
+    ssg_rule_hints:
+      - "accounts_password_pam_minlen"
+
+  # Phase 6: Logging and Auditing (5)
+  - id: "6.1.2.2"
+    tag: "cis_6_1_2_2"
+    phase: 6
+    phase_tag: "phase6"
+    phase_name: "Logging and Auditing"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 808
+    title: "Ensure rsyslog service is enabled and active"
+    expected: "rsyslog.service o trang thai enabled va active"
+    ssg_rule_hints:
+      - "service_rsyslog_enabled"
+      - "package_rsyslog_installed"
+
+  - id: "6.2.1.4"
+    tag: "cis_6_2_1_4"
+    phase: 6
+    phase_tag: "phase6"
+    phase_name: "Logging and Auditing"
+    level: "L2"
+    level_tag: "level2"
+    level_note: "L2 Server / L2 Workstation"
+    pdf_page: 862
+    title: "Ensure auditd service is enabled and active"
+    expected: "auditd.service o trang thai enabled va active"
+    ssg_rule_hints:
+      - "service_auditd_enabled"
+
+  - id: "6.2.2.2"
+    tag: "cis_6_2_2_2"
+    phase: 6
+    phase_tag: "phase6"
+    phase_name: "Logging and Auditing"
+    level: "L2"
+    level_tag: "level2"
+    level_note: "L2 Server / L2 Workstation"
+    pdf_page: 867
+    title: "Ensure audit logs are not automatically deleted"
+    expected: "max_log_file_action = keep_logs trong /etc/audit/auditd.conf"
+    ssg_rule_hints:
+      - "auditd_data_retention_max_log_file_action"
+
+  - id: "6.2.3.2"
+    tag: "cis_6_2_3_2"
+    phase: 6
+    phase_tag: "phase6"
+    phase_name: "Logging and Auditing"
+    level: "L2"
+    level_tag: "level2"
+    level_note: "L2 Server / L2 Workstation"
+    pdf_page: 882
+    title: "Ensure actions as another user are always logged"
+    expected: "Rule execve/execveat voi key user_emulation co trong rules.d va auditctl -l"
+    ssg_rule_hints:
+      - "audit_rules_user_emulation"
+      - "audit_rules_execution_sudo"
+      - "audit_rules_su_sudo"
+
+  - id: "6.3.2"
+    tag: "cis_6_3_2"
+    phase: 6
+    phase_tag: "phase6"
+    phase_name: "Logging and Auditing"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 1021
+    title: "Ensure filesystem integrity is regularly checked"
+    expected: "Co lich AIDE (--check/--update) qua cron hoac systemd timer dang hoat dong"
+    ssg_rule_hints:
+      - "aide_periodic_cron_checking"
+      - "aide_periodic_checking_systemd_timer"
+
+  # Phase 7: System Maintenance (4)
+  - id: "7.1.1"
+    tag: "cis_7_1_1"
+    phase: 7
+    phase_tag: "phase7"
+    phase_name: "System Maintenance"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 1034
+    title: "Ensure access to /etc/passwd is configured"
+    expected: "/etc/passwd thuoc root:root va quyen 0644 hoac chat hon"
+    ssg_rule_hints:
+      - "file_permissions_etc_passwd"
+      - "file_owner_etc_passwd"
+      - "file_groupowner_etc_passwd"
+
+  - id: "7.1.5"
+    tag: "cis_7_1_5"
+    phase: 7
+    phase_tag: "phase7"
+    phase_name: "System Maintenance"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 1042
+    title: "Ensure access to /etc/shadow is configured"
+    expected: "/etc/shadow thuoc root:root va quyen 0000"
+    ssg_rule_hints:
+      - "file_permissions_etc_shadow"
+      - "file_owner_etc_shadow"
+      - "file_groupowner_etc_shadow"
+
+  - id: "7.1.11"
+    tag: "cis_7_1_11"
+    phase: 7
+    phase_tag: "phase7"
+    phase_name: "System Maintenance"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 1054
+    title: "Ensure world writable files and directories are secured"
+    expected: "Khong co file world-writable hay thu muc world-writable thieu sticky bit"
+    ssg_rule_hints:
+      - "file_permissions_unauthorized_world_writable"
+      - "dir_perms_world_writable_sticky_bits"
+
+  - id: "7.2.8"
+    tag: "cis_7_2_8"
+    phase: 7
+    phase_tag: "phase7"
+    phase_name: "System Maintenance"
+    level: "L1"
+    level_tag: "level1"
+    level_note: "L1 Server / L1 Workstation"
+    pdf_page: 1077
+    title: "Ensure local interactive user home directories are configured"
+    expected: "Home cua moi user tuong tac ton tai, dung owner va quyen <= 0750"
+    ssg_rule_hints:
+      - "accounts_user_interactive_home_directory_exists"
+      - "accounts_user_interactive_home_directory_defined"
+      - "file_ownership_home_directories"
+      - "file_permissions_home_directories"

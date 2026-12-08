@@ -1,0 +1,42 @@
+---
+# Kiem tra hang loat 31 muc CIS tren toan bo node va tu dong xuat bao cao
+# Cach chay:
+#   ansible-playbook verify.yml
+#   ansible-playbook verify.yml --tags phase5
+#   ansible-playbook verify.yml -e cis_verify_strict=true
+- name: CIS RHEL 9 v3.0.0 - Automated Batch Verification
+  hosts: rhel9
+  become: true
+  vars:
+    verify_stage: standalone
+  roles:
+    - { role: cis_verify, tags: [always] }
+
+  post_tasks:
+    - name: Sinh bao cao HTML / Markdown / JSON tong hop tren Controller
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/generate_report.py"
+          - --run-dir
+          - "{{ _effective_run_dir }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      register: _report_gen
+      when:
+        - cis_generate_report | default(true) | bool
+        - _effective_run_dir is defined
+      tags: [always]
+
+    - name: In duong dan bao cao
+      ansible.builtin.debug:
+        msg: "{{ _report_gen.stdout_lines }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when:
+        - _report_gen is defined
+        - _report_gen.stdout_lines is defined
+      tags: [always]

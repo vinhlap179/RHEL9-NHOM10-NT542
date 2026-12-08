@@ -1,7 +1,8 @@
 ---
 # Chay tu thu muc ansible/:  ansible-playbook playbook.yml
-# Chay rieng 1 chuong:  --tags phase5   |  1 muc:  --tags cis_5_2_4   |  1 may:  --limit rhel-node1
-- name: CIS RHEL 9 Benchmark v3.0.0 - Level 1 (Automated)
+# Chay rieng 1 chuong:  --tags phase5   |  1 muc:  --tags cis_5_2_4   |  theo level: --tags level1
+# 1 may: --limit rhel-node1
+- name: CIS RHEL 9 Benchmark v3.0.0 - 31 Automated Controls (25 L1 + 6 L2 Server)
   hosts: rhel9
   become: true
   roles:

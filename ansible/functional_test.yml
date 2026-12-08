@@ -1,0 +1,199 @@
+---
+# Kiem thu hanh vi thuc te sau khi hardening (khong tao user rac, khong pha huy)
+# Cach chay:
+#   ansible-playbook functional_test.yml
+- name: CIS RHEL 9 - Functional Behavior Verification
+  hosts: rhel9
+  become: true
+  tasks:
+    - name: Khoi tao timestamp run_dir neu chua duoc truyen
+      ansible.builtin.command: date +%Y%m%d_%H%M%S
+      register: _ft_ts
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      when:
+        - (cis_run_dir | default('') | length) == 0
+        - (site_run_dir | default('') | length) == 0
+
+    - name: Xac dinh _effective_run_dir
+      ansible.builtin.set_fact:
+        _effective_run_dir: >-
+          {{
+            cis_run_dir
+            if (cis_run_dir | default('') | length) > 0
+            else (
+              site_run_dir
+              if (site_run_dir | default('') | length) > 0
+              else (playbook_dir + '/results/' + _ft_ts.stdout)
+            )
+          }}
+
+    - name: Tao thu muc raw tren Controller
+      ansible.builtin.file:
+        path: "{{ _effective_run_dir }}/raw"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Chay 7 bai kiem thu hanh vi thuc te tren node RHEL 9
+      ansible.builtin.shell: |
+        set -uo pipefail
+        PY_BIN="$(command -v python3 || command -v /usr/libexec/platform-python)"
+        "$PY_BIN" - <<'PY'
+        import json, os, subprocess, time, socket
+
+        tests = []
+
+        def run(cmd, stdin_text=None):
+            p = subprocess.run(
+                cmd,
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+
+        # FT-01: pwquality length check (5.3.3.2.2)
+        rc_weak, out_weak, err_weak = run(["pwscore"], "Short123!\n")
+        rc_strong, out_strong, err_strong = run(["pwscore"], "Str0ng!Cis#Demo2026\n")
+        ok1 = (rc_weak != 0) and (rc_strong == 0)
+        tests.append({
+            "id": "FT-01",
+            "cis_ref": "5.3.3.2.2",
+            "name": "pwquality tu choi mat khau < 14 ky tu",
+            "status": "PASS" if ok1 else "FAIL",
+            "detail": f"weak_rc={rc_weak} ({err_weak or out_weak}), strong_rc={rc_strong} (score={out_strong})",
+        })
+
+        # FT-02: auditd user_emulation capture (6.2.3.2)
+        rc_su, _, err_su = run(["sudo", "-u", "nobody", "/usr/bin/true"])
+        time.sleep(1)
+        rc_au, out_au, err_au = run(["ausearch", "-k", "user_emulation", "-ts", "recent", "-i"])
+        has_event = (rc_au == 0) and ("execve" in out_au or "user_emulation" in out_au)
+        status2 = "PASS" if has_event else "WARN"
+        detail2 = f"sudo_rc={rc_su}, ausearch_rc={rc_au}"
+        if has_event:
+            detail2 += ", ghi nhan duoc su kien user_emulation gan day"
+        else:
+            detail2 += f", chua thay event moi (co the auid=unset trong phien non-login: {err_au or out_au[:120]})"
+        tests.append({
+            "id": "FT-02",
+            "cis_ref": "6.2.3.2",
+            "name": "auditd ghi log hanh dong sudo user_emulation",
+            "status": status2,
+            "detail": detail2,
+        })
+
+        # FT-03: sshd block root login (5.1.21)
+        rc_t, out_t, _ = run(["sshd", "-T", "-C", "user=root,host=localhost,addr=127.0.0.1"])
+        eff_root = [ln for ln in out_t.splitlines() if ln.lower().startswith("permitrootlogin ")]
+        rc_ssh, out_ssh, err_ssh = run([
+            "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+            "-o", "ConnectTimeout=5", "-o", "PasswordAuthentication=no",
+            "root@127.0.0.1", "true"
+        ])
+        ok3 = (eff_root == ["permitrootlogin no"]) and (rc_ssh != 0)
+        tests.append({
+            "id": "FT-03",
+            "cis_ref": "5.1.21",
+            "name": "sshd chan dang nhap root qua SSH",
+            "status": "PASS" if ok3 else "FAIL",
+            "detail": f"effective={eff_root}, loopback_ssh_rc={rc_ssh} ({(err_ssh or out_ssh)[:120]})",
+        })
+
+        # FT-04: sudo use_pty active (5.2.4)
+        rc_sl, out_sl, err_sl = run(["sudo", "-ll"])
+        has_pty = ("use_pty" in out_sl) and ("!use_pty" not in out_sl)
+        tests.append({
+            "id": "FT-04",
+            "cis_ref": "5.2.4",
+            "name": "sudo ap dung Defaults use_pty trong phien thuc thi",
+            "status": "PASS" if has_pty else "FAIL",
+            "detail": f"sudo -ll rc={rc_sl}, use_pty_active={has_pty}",
+        })
+
+        # FT-05: SELinux enforcing runtime & config (1.3.1.5)
+        rc_se, out_se, _ = run(["sestatus"])
+        mode_lines = " | ".join(ln.strip() for ln in out_se.splitlines() if any(k in ln for k in ("SELinux status", "Current mode", "Mode from config")))
+        ok5 = ("SELinux status:" in out_se and "enabled" in out_se) and ("Current mode:" in out_se and "enforcing" in out_se.lower()) and ("Mode from config file:" in out_se and "enforcing" in out_se.lower())
+        tests.append({
+            "id": "FT-05",
+            "cis_ref": "1.3.1.5",
+            "name": "SELinux dang bat va enforcing ca runtime lan config",
+            "status": "PASS" if ok5 else "FAIL",
+            "detail": mode_lines or out_se[:120],
+        })
+
+        # FT-06: firewalld active + LogDenied active in nftables (4.1.3, 4.1.10)
+        rc_fw, out_fw, _ = run(["firewall-cmd", "--state"])
+        rc_ld, out_ld, _ = run(["firewall-cmd", "--get-log-denied"])
+        rc_nft, out_nft, _ = run(["nft", "list", "table", "inet", "firewalld"])
+        has_nft_log = ("log prefix" in out_nft) or (out_ld in ("all", "unicast", "broadcast", "multicast"))
+        ok6 = (rc_fw == 0 and out_fw == "running") and (out_ld != "off") and has_nft_log
+        tests.append({
+            "id": "FT-06",
+            "cis_ref": "4.1.3, 4.1.10",
+            "name": "firewalld dang chay va thuc thi rule log denied",
+            "status": "PASS" if ok6 else "FAIL",
+            "detail": f"state={out_fw}, log_denied={out_ld}, nft_log_rules={'yes' if 'log prefix' in out_nft else 'no'}",
+        })
+
+        # FT-07: authselect with-faillock readiness note (5.3.3.1.1)
+        rc_as, out_as, err_as = run(["authselect", "current"])
+        has_fl = "with-faillock" in out_as
+        tests.append({
+            "id": "FT-07",
+            "cis_ref": "5.3.3.1.1",
+            "name": "Kiem tra authselect feature with-faillock (muc tham chieu 5.3.2.2)",
+            "status": "PASS" if has_fl else "WARN",
+            "detail": "Da bat with-faillock" if has_fl else "Chua bat with-faillock (muc 5.3.2.2 ngoai 31 muc; faillock.conf da dat deny=5)",
+        })
+
+        summary = {
+            "total": len(tests),
+            "pass": sum(1 for t in tests if t["status"] == "PASS"),
+            "fail": sum(1 for t in tests if t["status"] == "FAIL"),
+            "warn": sum(1 for t in tests if t["status"] == "WARN"),
+        }
+        print(json.dumps({
+            "host": socket.getfqdn(),
+            "summary": summary,
+            "tests": tests,
+        }, ensure_ascii=False))
+        PY
+      args:
+        executable: /bin/bash
+      register: _ft_raw
+      changed_when: false
+
+    - name: Phan tich va luu ket qua Functional Test ve Controller
+      ansible.builtin.copy:
+        dest: "{{ _effective_run_dir }}/raw/{{ inventory_hostname }}_functional.json"
+        content: "{{ (_ft_raw.stdout | from_json) | to_nice_json(indent=2) }}\n"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+
+    - name: Hien thi tom tat Functional Test
+      ansible.builtin.debug:
+        msg:
+          - "Functional Test ({{ inventory_hostname }}): {{ (_ft_raw.stdout | from_json).summary.pass }}/{{ (_ft_raw.stdout | from_json).summary.total }} PASS | FAIL: {{ (_ft_raw.stdout | from_json).summary.fail }} | WARN: {{ (_ft_raw.stdout | from_json).summary.warn }}"
+          - "{{ (_ft_raw.stdout | from_json).tests | map(attribute='id') | zip((_ft_raw.stdout | from_json).tests | map(attribute='status')) | map('join', ': ') | list }}"
+
+    - name: Sinh bao cao tong hop neu chay doc lap
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/generate_report.py"
+          - --run-dir
+          - "{{ _effective_run_dir }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      when: cis_generate_report | default(true) | bool

@@ -1,40 +1,111 @@
 ---
-# Chuong 1 - Initial Setup (CIS RHEL 9 Benchmark v3.0.0, Level 1, Automated)
-# --- 1.2.1.2 Ensure gpgcheck is configured
-- name: 1.2.1.2 - Bật gpgcheck toàn cục trong dnf.conf
+# Chuong 1 - Initial Setup (CIS RHEL 9 Benchmark v3.0.0, Automated)
+# --- 1.2.1.2 Ensure gpgcheck is configured (Level 1) ---
+- name: 1.2.1.2 - Bat gpgcheck toan cuc trong /etc/dnf/dnf.conf
   ansible.builtin.lineinfile:
     path: /etc/dnf/dnf.conf
     regexp: '^\s*gpgcheck\s*='
     line: gpgcheck=1
     insertafter: '^\[main\]'
-  tags: [cis_1_2_1_2]
+  tags: [phase1, cis_1_2_1_2, level1]
 
-- name: 1.2.1.2 - Liệt kê các tệp kho phần mềm
+- name: 1.2.1.2 - Kiem tra cac thu muc repo ton tai
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/yum.repos.d
+    - /etc/yum/repos.d
+    - /etc/distro.repos.d
+  register: repo_dirs_stat
+  tags: [phase1, cis_1_2_1_2, level1]
+
+- name: 1.2.1.2 - Liet ke cac tep kho phan mem (*.repo)
   ansible.builtin.find:
-    paths: /etc/yum.repos.d
+    paths: "{{ repo_dirs_stat.results | selectattr('stat.exists') | selectattr('stat.isdir') | map(attribute='item') | list }}"
     patterns: '*.repo'
   register: repo_files
-  tags: [cis_1_2_1_2]
+  when: (repo_dirs_stat.results | selectattr('stat.exists') | selectattr('stat.isdir') | list | length) > 0
+  tags: [phase1, cis_1_2_1_2, level1]
 
-- name: 1.2.1.2 - Đổi gpgcheck=0/false/no thành 1 trong từng kho
+- name: 1.2.1.2 - Doi gpgcheck=0/false/no thanh 1 trong tung kho (khong phan biet hoa thuong)
   ansible.builtin.replace:
     path: "{{ item.path }}"
-    regexp: '^\s*gpgcheck\s*=\s*(0|false|no)\s*$'
+    regexp: '(?im)^\s*gpgcheck\s*=\s*(0|false|no)\b'
     replace: gpgcheck=1
-  loop: "{{ repo_files.files }}"
+  loop: "{{ repo_files.files | default([]) }}"
   loop_control:
     label: "{{ item.path }}"
-  tags: [cis_1_2_1_2]
+  tags: [phase1, cis_1_2_1_2, level1]
 
-# --- 1.3.1.5 Ensure the SELinux mode is enforcing
-- name: 1.3.1.5 - Đặt SELinux ở chế độ enforcing (cấu hình + đang chạy)
+# --- 1.3.1.5 Ensure the SELinux mode is enforcing (Level 2) ---
+- name: 1.3.1.5 - Doc trang thai SELinux hien tai
+  ansible.builtin.command: getenforce
+  register: selinux_mode_before
+  changed_when: false
+  failed_when: false
+  tags: [phase1, cis_1_3_1_5, level2]
+
+- name: 1.3.1.5 - Dat SELinux o che do enforcing (cau hinh + dang chay)
   ansible.posix.selinux:
-    policy: targeted
+    policy: "{{ cis_selinux_policy }}"
     state: enforcing
-  tags: [cis_1_3_1_5]
+  register: selinux_result
+  tags: [phase1, cis_1_3_1_5, level2]
 
-# --- 1.5.6 Ensure kernel.randomize_va_space is configured
-- name: 1.5.6 - Đặt kernel.randomize_va_space = 2
+- name: 1.3.1.5 - Tao /.autorelabel neu SELinux truoc do dang Disabled
+  ansible.builtin.copy:
+    dest: /.autorelabel
+    content: ""
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  when: (selinux_mode_before.stdout | default('') | trim | lower) == 'disabled'
+  tags: [phase1, cis_1_3_1_5, level2]
+
+- name: 1.3.1.5 - Canh bao neu SELinux can reboot de kich hoat
+  ansible.builtin.debug:
+    msg: "CANH BAO (1.3.1.5): SELinux truoc do dang Disabled; da dat enforcing trong /etc/selinux/config va tao /.autorelabel, can reboot may."
+  when: (selinux_mode_before.stdout | default('') | trim | lower) == 'disabled'
+  tags: [phase1, cis_1_3_1_5, level2]
+
+# --- 1.5.6 Ensure kernel.randomize_va_space is configured (Level 1) ---
+- name: 1.5.6 - Vo hieu hoa cac dong kernel.randomize_va_space sai trong sysctl config
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0
+    files=("/etc/sysctl.conf")
+    if [ -d /etc/sysctl.d ]; then
+      while IFS= read -r -d '' f; do
+        files+=("$f")
+      done < <(find /etc/sysctl.d -maxdepth 1 -type f -name '*.conf' -print0 2>/dev/null)
+    fi
+    for f in "${files[@]}"; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      if awk '
+        /^[[:space:]]*kernel\.randomize_va_space[[:space:]]*=/ {
+          val=$0
+          sub(/^[^=]*=/, "", val)
+          sub(/#.*/, "", val)
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+          if (val != "2") exit 0
+        }
+        END { exit 1 }
+      ' "$f"; then
+        sed -ri '/^\s*kernel\.randomize_va_space\s*=/ {
+          /^\s*kernel\.randomize_va_space\s*=\s*2(\s*(#.*)?)?$/! s/^/# CIS_OVERRIDDEN: /
+        }' "$f"
+        echo "CHANGED:$f"
+        changed=1
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: aslr_cleanup
+  changed_when: "'CHANGED:' in aslr_cleanup.stdout"
+  tags: [phase1, cis_1_5_6, level1]
+
+- name: 1.5.6 - Dat kernel.randomize_va_space = 2
   ansible.posix.sysctl:
     name: kernel.randomize_va_space
     value: "2"
@@ -42,16 +113,20 @@
     sysctl_set: true
     reload: true
     state: present
-  tags: [cis_1_5_6]
+  tags: [phase1, cis_1_5_6, level1]
 
-# --- 1.6.1 Ensure system wide crypto policy is not legacy
-- name: 1.6.1 - Đọc chính sách mã hóa hiện tại
-  ansible.builtin.command: update-crypto-policies --show
+# --- 1.6.1 Ensure system wide crypto policy is not legacy (Level 1) ---
+- name: 1.6.1 - Doc chinh sach ma hoa hien tai (command va config)
+  ansible.builtin.shell: |
+    update-crypto-policies --show 2>/dev/null || true
+    cat /etc/crypto-policies/config 2>/dev/null || true
+  args:
+    executable: /bin/bash
   register: crypto_policy
   changed_when: false
-  tags: [cis_1_6_1]
+  tags: [phase1, cis_1_6_1, level1]
 
-- name: 1.6.1 - Chuyển về DEFAULT nếu đang là LEGACY
-  ansible.builtin.command: update-crypto-policies --set DEFAULT
+- name: 1.6.1 - Chuyen ve {{ cis_crypto_policy }} neu dang la LEGACY
+  ansible.builtin.command: "update-crypto-policies --set {{ cis_crypto_policy }}"
   when: "'LEGACY' in crypto_policy.stdout"
-  tags: [cis_1_6_1]
+  tags: [phase1, cis_1_6_1, level1]

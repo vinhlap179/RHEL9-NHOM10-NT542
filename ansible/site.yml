@@ -1,0 +1,98 @@
+---
+# Master Playbook chay quy trinh kheo kin:
+#   Verify Before -> [OpenSCAP Before] -> Harden -> Verify After -> [Functional Test] -> [OpenSCAP After] -> Report
+#
+# Cach chay nhanh bang Ansible:
+#   ansible-playbook site.yml -e cis_skip_aide_init=true
+#   ansible-playbook site.yml -e run_functional=true -e run_openscap=true -e cis_skip_aide_init=true
+# Hoac dung ./run_demo.sh (ho tro ca simulate_drift + kiem chung Idempotency 2 lan + log day du).
+
+- name: Khoi tao phien chay va thu muc ket qua
+  hosts: rhel9
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Tao timestamp phien chay tren Controller
+      ansible.builtin.command: date +%Y%m%d_%H%M%S
+      register: _site_ts
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      tags: [always]
+
+    - name: Gan bien site_run_dir cho toan bo host trong phien
+      ansible.builtin.set_fact:
+        site_run_dir: "{{ cis_run_dir if (cis_run_dir | default('') | length) > 0 else (playbook_dir + '/results/' + _site_ts.stdout) }}"
+      tags: [always]
+
+    - name: Tao thu muc ket qua raw va openscap
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ site_run_dir }}/raw"
+        - "{{ site_run_dir }}/openscap"
+      delegate_to: localhost
+      run_once: true
+      tags: [always]
+
+- name: Buoc 1 - Kiem tra trang thai truoc Hardening (Verify Before)
+  ansible.builtin.import_playbook: verify.yml
+  vars:
+    verify_stage: before
+    cis_generate_report: false
+
+- name: Buoc 2 - Quet OpenSCAP truoc Hardening (tuy chon -e run_openscap=true)
+  ansible.builtin.import_playbook: openscap_scan.yml
+  vars:
+    scan_stage: before
+    cis_generate_report: false
+  when: run_openscap | default(false) | bool
+
+- name: Buoc 3 - Ap dung cau hinh Hardening CIS (31 muc)
+  ansible.builtin.import_playbook: playbook.yml
+
+- name: Buoc 4 - Kiem tra trang thai sau Hardening (Verify After)
+  ansible.builtin.import_playbook: verify.yml
+  vars:
+    verify_stage: after
+    cis_generate_report: false
+
+- name: Buoc 5 - Kiem thu hanh vi thuc te (tuy chon -e run_functional=true)
+  ansible.builtin.import_playbook: functional_test.yml
+  vars:
+    cis_generate_report: false
+  when: run_functional | default(false) | bool
+
+- name: Buoc 6 - Quet OpenSCAP sau Hardening (tuy chon -e run_openscap=true)
+  ansible.builtin.import_playbook: openscap_scan.yml
+  vars:
+    scan_stage: after
+    cis_generate_report: false
+  when: run_openscap | default(false) | bool
+
+- name: Buoc 7 - Sinh bao cao tong hop HTML / Markdown / JSON
+  hosts: rhel9
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Chay generate_report.py tren Controller
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/generate_report.py"
+          - --run-dir
+          - "{{ site_run_dir }}"
+      delegate_to: localhost
+      run_once: true
+      changed_when: false
+      register: _site_report
+      tags: [always]
+
+    - name: In tom tat duong dan bao cao
+      ansible.builtin.debug:
+        msg: "{{ _site_report.stdout_lines }}"
+      delegate_to: localhost
+      run_once: true
+      tags: [always]

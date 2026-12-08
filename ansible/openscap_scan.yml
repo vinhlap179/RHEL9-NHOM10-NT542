@@ -1,0 +1,249 @@
+---
+# Quet OpenSCAP (oscap) doi chieu chuan CIS tren toan bo node RHEL 9 va fetch HTML/XML ve Controller
+# Cach chay:
+#   ansible-playbook openscap_scan.yml -e scan_stage=before
+#   ansible-playbook openscap_scan.yml -e scan_stage=after
+- name: CIS RHEL 9 - OpenSCAP Compliance Scan
+  hosts: rhel9
+  become: true
+  vars:
+    scan_stage: standalone
+  tasks:
+    - name: Khoi tao timestamp run_dir neu chua duoc truyen
+      ansible.builtin.command: date +%Y%m%d_%H%M%S
+      register: _oscap_ts
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      when:
+        - (cis_run_dir | default('') | length) == 0
+        - (site_run_dir | default('') | length) == 0
+
+    - name: Xac dinh _effective_run_dir
+      ansible.builtin.set_fact:
+        _effective_run_dir: >-
+          {{
+            cis_run_dir
+            if (cis_run_dir | default('') | length) > 0
+            else (
+              site_run_dir
+              if (site_run_dir | default('') | length) > 0
+              else (playbook_dir + '/results/' + _oscap_ts.stdout)
+            )
+          }}
+
+    - name: Tao thu muc raw va openscap tren Controller
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ _effective_run_dir }}/raw"
+        - "{{ _effective_run_dir }}/openscap"
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Kiem tra oscap va datastream hien co
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /usr/bin/oscap
+        - "{{ cis_openscap_datastream }}"
+      register: _oscap_precheck
+
+    - name: Cai dat openscap-scanner va scap-security-guide neu thieu
+      ansible.builtin.dnf:
+        name:
+          - openscap-scanner
+          - scap-security-guide
+        state: present
+      register: _oscap_install
+      failed_when:
+        - not (cis_openscap_ignore_install_error | default(true) | bool)
+        - _oscap_install is failed
+      when:
+        - cis_openscap_auto_install | default(true) | bool
+        - (_oscap_precheck.results | selectattr('stat.exists', 'equalto', false) | list | length) > 0
+
+    - name: Kiem tra lai oscap va profile kha dung trong datastream
+      ansible.builtin.shell: |
+        set -uo pipefail
+        if ! command -v oscap >/dev/null 2>&1; then
+          echo "MISSING_OSCAP"
+          exit 0
+        fi
+        if [ ! -f "{{ cis_openscap_datastream }}" ]; then
+          echo "MISSING_DATASTREAM"
+          exit 0
+        fi
+        PROFILES=$(oscap info --profiles "{{ cis_openscap_datastream }}" 2>/dev/null || true)
+        if grep -q "{{ cis_openscap_profile }}" <<< "$PROFILES"; then
+          echo "OK:{{ cis_openscap_profile }}"
+        elif grep -q "xccdf_org.ssgproject.content_profile_cis_server_l1" <<< "$PROFILES"; then
+          echo "OK:xccdf_org.ssgproject.content_profile_cis_server_l1"
+        else
+          echo "MISSING_PROFILE"
+        fi
+      args:
+        executable: /bin/bash
+      register: _oscap_ready
+      changed_when: false
+
+    - name: Chay oscap xccdf eval va thu thap ket qua
+      when: _oscap_ready.stdout | trim is match('^OK:')
+      block:
+        - name: Thuc thi oscap xccdf eval (rc=0 hoac rc=2 deu hop le)
+          ansible.builtin.command:
+            argv:
+              - oscap
+              - xccdf
+              - eval
+              - --profile
+              - "{{ (_oscap_ready.stdout | trim).split(':', 1)[1] }}"
+              - --results
+              - "/tmp/cis_oscap_{{ scan_stage }}.xml"
+              - --report
+              - "/tmp/cis_oscap_{{ scan_stage }}.html"
+              - "{{ cis_openscap_datastream }}"
+          register: _oscap_eval
+          changed_when: false
+          failed_when: _oscap_eval.rc not in [0, 2]
+
+        - name: Fetch bao cao HTML va XML OpenSCAP ve Controller
+          ansible.builtin.fetch:
+            src: "/tmp/cis_oscap_{{ scan_stage }}.{{ item }}"
+            dest: "{{ _effective_run_dir }}/openscap/{{ inventory_hostname }}_openscap_{{ scan_stage }}.{{ item }}"
+            flat: true
+          loop:
+            - html
+            - xml
+
+        - name: Phan tich file XML OpenSCAP bang Python stdlib
+          ansible.builtin.command:
+            argv:
+              - python3
+              - -c
+              - |
+                import json, sys, xml.etree.ElementTree as ET
+                xml_path = sys.argv[1]
+                stage = sys.argv[2]
+                profile = sys.argv[3]
+                controls = json.loads(sys.argv[4])
+
+                tree = ET.parse(xml_path)
+                root = tree.getroot()
+                tr = None
+                for el in root.iter():
+                    if el.tag.endswith("TestResult"):
+                        tr = el
+                if tr is None:
+                    print(json.dumps({"status": "ERROR", "stage": stage, "reason": "No TestResult in XML"}))
+                    raise SystemExit(0)
+
+                score_val = None
+                for el in tr:
+                    if el.tag.endswith("score") and el.text:
+                        try:
+                            score_val = round(float(el.text.strip()), 2)
+                        except ValueError:
+                            pass
+                        break
+
+                counts = {"pass": 0, "fail": 0, "notapplicable": 0, "notchecked": 0, "error": 0, "unknown": 0, "informational": 0, "fixed": 0}
+                rule_results = {}
+                for rr in tr:
+                    if not rr.tag.endswith("rule-result"):
+                        continue
+                    idref = rr.attrib.get("idref", "")
+                    res_text = "unknown"
+                    for child in rr:
+                        if child.tag.endswith("result") and child.text:
+                            res_text = child.text.strip().lower()
+                            break
+                    counts[res_text] = counts.get(res_text, 0) + 1
+                    short_id = idref.split("_rule_")[-1] if "_rule_" in idref else idref
+                    rule_results[short_id] = res_text
+
+                mapped = {}
+                for c in controls:
+                    hits = []
+                    for hint in c.get("ssg_rule_hints", []):
+                        for rid, rval in rule_results.items():
+                            if hint in rid:
+                                hits.append({"rule": rid, "result": rval})
+                    if hits:
+                        mapped[c["id"]] = hits
+
+                print(json.dumps({
+                    "status": "COMPLETED",
+                    "stage": stage,
+                    "profile": profile,
+                    "score": score_val,
+                    "counts": counts,
+                    "total_evaluated": counts["pass"] + counts["fail"] + counts["error"] + counts["unknown"],
+                    "mapped_controls": mapped,
+                }, ensure_ascii=False))
+              - "/tmp/cis_oscap_{{ scan_stage }}.xml"
+              - "{{ scan_stage }}"
+              - "{{ (_oscap_ready.stdout | trim).split(':', 1)[1] }}"
+              - "{{ cis_controls | to_json }}"
+          register: _oscap_parsed
+          changed_when: false
+
+      always:
+        - name: Xoa tep ket qua OpenSCAP tam tren node RHEL 9
+          ansible.builtin.file:
+            path: "/tmp/cis_oscap_{{ scan_stage }}.{{ item }}"
+            state: absent
+          loop:
+            - xml
+            - html
+
+    - name: Tao JSON tom tat OpenSCAP (COMPLETED hoac SKIPPED)
+      ansible.builtin.set_fact:
+        _oscap_summary: >-
+          {{
+            (_oscap_parsed.stdout | from_json)
+            if (_oscap_ready.stdout | trim is match('^OK:'))
+            else {
+              'status': 'SKIPPED',
+              'stage': scan_stage,
+              'profile': cis_openscap_profile,
+              'reason': (_oscap_ready.stdout | trim),
+              'score': none,
+              'counts': {},
+              'mapped_controls': {}
+            }
+          }}
+
+    - name: Luu OpenSCAP JSON summary ve Controller
+      ansible.builtin.copy:
+        dest: "{{ _effective_run_dir }}/raw/{{ inventory_hostname }}_openscap_{{ scan_stage }}.json"
+        content: "{{ _oscap_summary | to_nice_json(indent=2) }}\n"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+
+    - name: Hien thi tom tat OpenSCAP
+      ansible.builtin.debug:
+        msg: >-
+          OpenSCAP [{{ scan_stage }}] ({{ inventory_hostname }}): status={{ _oscap_summary.status }},
+          score={{ _oscap_summary.score | default('N/A') }},
+          pass={{ _oscap_summary.counts.pass | default(0) }},
+          fail={{ _oscap_summary.counts.fail | default(0) }}
+          {{ ' | reason=' + _oscap_summary.reason if _oscap_summary.status != 'COMPLETED' else '' }}
+
+    - name: Sinh bao cao tong hop neu chay doc lap
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/scripts/generate_report.py"
+          - --run-dir
+          - "{{ _effective_run_dir }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      when: cis_generate_report | default(true) | bool

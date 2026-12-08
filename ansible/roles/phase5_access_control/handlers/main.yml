@@ -1,0 +1,5 @@
+---
+- name: Reload sshd
+  ansible.builtin.shell: /usr/sbin/sshd -t && systemctl reload sshd
+  args:
+    executable: /bin/bash

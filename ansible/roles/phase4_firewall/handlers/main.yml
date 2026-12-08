@@ -1,0 +1,9 @@
+---
+- name: Reload firewalld
+  ansible.builtin.shell: |
+    if systemctl is-active --quiet firewalld; then
+      firewall-cmd --reload
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false

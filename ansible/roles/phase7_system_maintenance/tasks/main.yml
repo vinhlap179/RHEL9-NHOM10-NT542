@@ -1,63 +1,82 @@
 ---
-# Chuong 7 - System Maintenance (CIS RHEL 9 Benchmark v3.0.0, Level 1, Automated)
-# --- 7.1.1 Ensure access to /etc/passwd is configured
-- name: 7.1.1 - Đặt root:root và 0644 cho /etc/passwd
+# Chuong 7 - System Maintenance (CIS RHEL 9 Benchmark v3.0.0, Automated)
+# --- 7.1.1 Ensure access to /etc/passwd is configured (Level 1) ---
+- name: 7.1.1 - Dat root:root va 0644 cho /etc/passwd
   ansible.builtin.file:
     path: /etc/passwd
     owner: root
     group: root
     mode: "0644"
-  tags: [cis_7_1_1]
+  tags: [phase7, cis_7_1_1, level1]
 
-# --- 7.1.5 Ensure access to /etc/shadow is configured
-- name: 7.1.5 - Đặt root:root và 0000 cho /etc/shadow
+# --- 7.1.5 Ensure access to /etc/shadow is configured (Level 1) ---
+- name: 7.1.5 - Dat root:root va 0000 cho /etc/shadow
   ansible.builtin.file:
     path: /etc/shadow
     owner: root
     group: root
     mode: "0000"
-  tags: [cis_7_1_5]
+  tags: [phase7, cis_7_1_5, level1]
 
-# --- 7.1.11 Ensure world writable files and directories are secured
-- name: 7.1.11 - Gỡ quyền ghi của others trên tệp world-writable
+# --- 7.1.11 Ensure world writable files and directories are secured (Level 1) ---
+- name: 7.1.11 - Go quyen ghi others tren tep va them sticky bit tren thu muc world-writable (theo findmnt PDF v3.0.0)
   ansible.builtin.shell: |
-    set -o pipefail
-    df --local -P | awk 'NR!=1 {print $6}' | xargs -I@ find @ -xdev -type f -perm -0002 -print -exec chmod o-w {} \;
+    set -uo pipefail
+    l_smask=01000
+    a_path=(-path "*/containers/storage/*" -o -path "*/containerd/*" -o -path "*/kubelet/*" -o -path "*/docker/*" -o -path "/sys/*" -o -path "/snap/*" -o -path "/boot/efi/*")
+    l_exclude="nfs|proc|cifs|smb|vfat|iso9660|efivarfs|selinuxfs|ncpfs"
+    l_exclude2="/run|/tmp|/var/tmp"
+    while IFS= read -r l_mount; do
+      [ -n "$l_mount" ] || continue
+      while IFS= read -r -d '' l_file; do
+        l_mode="$(stat -Lc '%#a' "$l_file" 2>/dev/null || true)"
+        [ -n "$l_mode" ] || continue
+        if [ -f "$l_file" ] && [ ! -L "$l_file" ]; then
+          chmod o-w "$l_file"
+          printf 'FIXED_FILE %s (mode=%s)\n' "$l_file" "$l_mode"
+        elif [ -d "$l_file" ]; then
+          if [ ! $(( l_mode & l_smask )) -gt 0 ]; then
+            chmod a+t "$l_file"
+            printf 'FIXED_DIR %s (mode=%s)\n' "$l_file" "$l_mode"
+          fi
+        fi
+      done < <(find "$l_mount" -mount -xdev \( "${a_path[@]}" \) -prune -o \( -type f -perm -0002 -o -type d -perm -0002 ! -perm -1000 \) -print0 2>/dev/null)
+    done < <(findmnt -Dkerno fstype,target | awk '($1 !~ /^[[:space:]]*('"$l_exclude"')/ && $2 !~ /^('"$l_exclude2"')(\/|$)/){print $2}')
   args:
     executable: /bin/bash
-  register: ww_files
-  changed_when: ww_files.stdout | length > 0
-  failed_when: ww_files.rc not in [0, 123]
-  tags: [cis_7_1_11]
+  register: ww_remediate
+  changed_when: "'FIXED_' in ww_remediate.stdout"
+  tags: [phase7, cis_7_1_11, level1]
 
-- name: 7.1.11 - Thêm sticky bit cho thư mục world-writable
+# --- 7.2.8 Ensure local interactive user home directories are configured (Level 1) ---
+- name: 7.2.8 - Liet ke moi tai khoan co shell dang nhap hop le (theo /etc/shells)
   ansible.builtin.shell: |
-    set -o pipefail
-    df --local -P | awk 'NR!=1 {print $6}' | xargs -I@ find @ -xdev -type d -perm -0002 ! -perm -1000 -print -exec chmod a+t {} \;
-  args:
-    executable: /bin/bash
-  register: ww_dirs
-  changed_when: ww_dirs.stdout | length > 0
-  failed_when: ww_dirs.rc not in [0, 123]
-  tags: [cis_7_1_11]
-
-# --- 7.2.8 Ensure local interactive user home directories are configured
-- name: 7.2.8 - Liệt kê mọi tài khoản có shell đăng nhập hợp lệ (theo /etc/shells, mọi UID)
-  ansible.builtin.shell: |
-    set -o pipefail
+    set -euo pipefail
     valid=$(grep -E '^/' /etc/shells | grep -vE '(nologin|false)$' | paste -sd'|')
+    [ -n "$valid" ] || exit 0
     awk -F: -v re="^($valid)$" '$7 ~ re {print $1":"$6}' /etc/passwd
   args:
     executable: /bin/bash
   register: interactive_users
   changed_when: false
-  tags: [cis_7_2_8]
+  tags: [phase7, cis_7_2_8, level1]
 
-- name: 7.2.8 - Đặt chủ sở hữu và quyền chặt hơn hoặc bằng 0750 cho thư mục home
+- name: 7.2.8 - Canh bao neu co tai khoan tuong tac dat home la rong hoac '/'
+  ansible.builtin.debug:
+    msg: "CANH BAO (7.2.8): User {{ item.split(':')[0] }} co home khong hop le '{{ item.split(':')[1] }}' - bo qua de tranh doi quyen /."
+  loop: "{{ interactive_users.stdout_lines | default([]) }}"
+  when: (item.split(':')[1] | default('') | trim) in ['', '/']
+  tags: [phase7, cis_7_2_8, level1]
+
+- name: 7.2.8 - Dat chu so huu va quyen chat hon hoac bang 0750 cho thu muc home
   ansible.builtin.file:
     path: "{{ item.split(':')[1] }}"
     state: directory
     owner: "{{ item.split(':')[0] }}"
     mode: "g-w,o-rwx"
-  loop: "{{ interactive_users.stdout_lines }}"
-  tags: [cis_7_2_8]
+  loop: "{{ interactive_users.stdout_lines | default([]) }}"
+  when:
+    - (item.split(':') | length) >= 2
+    - (item.split(':')[1] | trim | length) > 1
+    - (item.split(':')[1] | trim) != '/'
+  tags: [phase7, cis_7_2_8, level1]

@@ -1,0 +1,296 @@
+---
+# Playbook tao lech cau hinh an toan (Drift) phuc vu demo FAIL -> Harden -> PASS
+# LUU Y: Moi task deu gan tag 'never' de khong bao gio chay nham khi quen truyen tag!
+#
+# Cach chay:
+#   ansible-playbook simulate_drift.yml --tags drift
+#   ansible-playbook simulate_drift.yml --tags cleanup    # Don tep tao gia (neu chi muon don)
+- name: Simulate Safe CIS Configuration Drift for Demo
+  hosts: rhel9
+  become: true
+  tasks:
+    # --- 1.2.1.2: Repo gia co gpgcheck=0 (enabled=0 nen khong anh huong dnf) ---
+    - name: Drift 1.2.1.2 - Tao repo gia co gpgcheck=0
+      ansible.builtin.copy:
+        dest: /etc/yum.repos.d/zz-cis-demo-drift.repo
+        content: |
+          [cis-demo-drift]
+          name=CIS Demo Drift Dummy Repo
+          baseurl=http://127.0.0.1/cis-demo-unused
+          enabled=0
+          gpgcheck=0
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [never, drift]
+
+    # --- 1.3.1.5: Dua SELinux ve Permissive (tuyet doi khong Disabled) ---
+    - name: Drift 1.3.1.5 - Doc trang thai SELinux hien tai
+      ansible.builtin.command: getenforce
+      register: _drift_selinux
+      changed_when: false
+      failed_when: false
+      tags: [never, drift]
+
+    - name: Drift 1.3.1.5 - Chuyen SELinux tam thoi sang permissive
+      ansible.posix.selinux:
+        policy: "{{ cis_selinux_policy }}"
+        state: permissive
+      when: (_drift_selinux.stdout | default('') | trim | lower) == 'enforcing'
+      tags: [never, drift]
+
+    # --- 1.5.6, 3.3.1.1, 3.3.1.12, 3.3.1.18: Tham so kernel sysctl ---
+    - name: Drift sysctl (1.5.6, 3.3.1.1, 3.3.1.12, 3.3.1.18) - Ghi tep override 99-cis-demo-drift.conf
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-cis-demo-drift.conf
+        content: |
+          kernel.randomize_va_space = 0
+          net.ipv4.ip_forward = 1
+          net.ipv4.conf.all.rp_filter = 0
+          net.ipv4.tcp_syncookies = 0
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [never, drift]
+
+    - name: Drift sysctl - Nap tham so kernel sai vao runtime
+      ansible.builtin.command: sysctl --system
+      changed_when: true
+      tags: [never, drift]
+
+    # --- 1.6.1: Crypto policy LEGACY ---
+    - name: Drift 1.6.1 - Chuyen crypto policy sang LEGACY
+      ansible.builtin.command: update-crypto-policies --set LEGACY
+      when: cis_drift_include_crypto | default(true) | bool
+      tags: [never, drift]
+
+    # --- 2.1.15, 2.2.3, 3.1.3 (tuy chon, mac dinh false de khong phu thuoc repo) ---
+    - name: Drift 2.1.15/2.2.3/3.1.3 - Cai dat goi telnet/bluez (khi cis_drift_install_packages=true)
+      ansible.builtin.dnf:
+        name:
+          - telnet
+          - telnet-server
+          - bluez
+        state: present
+      when: cis_drift_install_packages | default(false) | bool
+      failed_when: false
+      tags: [never, drift]
+
+    # --- 2.3.2: Chrony nguon chua phe duyet ---
+    - name: Drift 2.3.2 - Comment nguon 2.rhel.pool.ntp.org va them server la
+      ansible.builtin.shell: |
+        set -euo pipefail
+        [ -f /etc/chrony.conf ] || exit 0
+        sed -ri 's/^(\s*(pool|server)\s+2\.rhel\.pool\.ntp\.org\b)/# CIS_DRIFT: \1/' /etc/chrony.conf
+        grep -q 'untrusted.example.invalid' /etc/chrony.conf || echo 'server untrusted.example.invalid iburst' >> /etc/chrony.conf
+        systemctl restart chronyd 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      tags: [never, drift]
+
+    # --- 2.4.1.1: Tat crond ---
+    - name: Drift 2.4.1.1 - Dung va tat crond
+      ansible.builtin.systemd:
+        name: crond
+        state: stopped
+        enabled: false
+      failed_when: false
+      tags: [never, drift]
+
+    # --- 4.1.10 PHAI chay TRUOC 4.1.3 (khi firewalld con dang chay) ---
+    - name: Drift 4.1.10 - Kiem tra firewalld dang chay
+      ansible.builtin.command: systemctl is-active firewalld
+      register: _drift_fw_active
+      changed_when: false
+      failed_when: false
+      tags: [never, drift]
+
+    - name: Drift 4.1.10 - Dat LogDenied=off qua firewall-cmd
+      ansible.builtin.shell: |
+        firewall-cmd --set-log-denied=off
+        firewall-cmd --reload
+      args:
+        executable: /bin/bash
+      when: _drift_fw_active.rc == 0
+      tags: [never, drift]
+
+    - name: Drift 4.1.10 - Dat LogDenied=off trong firewalld.conf
+      ansible.builtin.lineinfile:
+        path: /etc/firewalld/firewalld.conf
+        regexp: '^\s*#?\s*LogDenied\s*='
+        line: LogDenied=off
+      failed_when: false
+      tags: [never, drift]
+
+    # --- 4.1.3: Tat firewalld ---
+    - name: Drift 4.1.3 - Dung va tat firewalld
+      ansible.builtin.systemd:
+        name: firewalld
+        state: stopped
+        enabled: false
+      failed_when: false
+      tags: [never, drift]
+
+    # --- 5.1.20 & 5.1.21: SSH config (khong cat user ansible) ---
+    - name: Drift 5.1.20 & 5.1.21 - Dat PermitEmptyPasswords yes va PermitRootLogin prohibit-password
+      ansible.builtin.copy:
+        dest: "{{ cis_sshd_dropin_file }}"
+        content: |
+          PermitEmptyPasswords yes
+          PermitRootLogin prohibit-password
+        owner: root
+        group: root
+        mode: "0600"
+      tags: [never, drift]
+
+    - name: Drift 5.1.20 & 5.1.21 - Reload sshd
+      ansible.builtin.shell: /usr/sbin/sshd -t && systemctl reload sshd
+      args:
+        executable: /bin/bash
+      tags: [never, drift]
+
+    # --- 5.2.4: Sudo !use_pty (van cho phep user ansible chay sudo) ---
+    - name: Drift 5.2.4 - Tao file ghi de Defaults !use_pty
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/98-cis-demo-drift
+        content: "Defaults !use_pty\n"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      tags: [never, drift]
+
+    # --- 5.3.3.1.1 & 5.3.3.2.2: Faillock deny=0 & pwquality minlen=8 ---
+    - name: Drift 5.3.3.1.1 - Dat deny = 0 trong faillock.conf
+      ansible.builtin.lineinfile:
+        path: /etc/security/faillock.conf
+        regexp: '^\s*#?\s*deny\s*='
+        line: deny = 0
+      tags: [never, drift]
+
+    - name: Drift 5.3.3.2.2 - Dat minlen = 8 trong pwquality.conf
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*#?\s*minlen\s*='
+        line: minlen = 8
+      tags: [never, drift]
+
+    # --- 6.1.2.2: Tat rsyslog ---
+    - name: Drift 6.1.2.2 - Dung va tat rsyslog
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: stopped
+        enabled: false
+      failed_when: false
+      tags: [never, drift]
+
+    # --- 6.2.1.4: Chi disable auditd (KHONG stop vi RefuseManualStop=yes tren RHEL 9) ---
+    - name: Drift 6.2.1.4 - Tat tu khoi dong auditd (disable)
+      ansible.builtin.systemd:
+        name: auditd
+        enabled: false
+      failed_when: false
+      tags: [never, drift]
+
+    # --- 6.2.2.2: max_log_file_action = ROTATE ---
+    - name: Drift 6.2.2.2 - Dat max_log_file_action = ROTATE
+      ansible.builtin.lineinfile:
+        path: /etc/audit/auditd.conf
+        regexp: '^\s*#?\s*max_log_file_action\s*='
+        line: max_log_file_action = ROTATE
+      failed_when: false
+      tags: [never, drift]
+
+    - name: Drift 6.2.2.2 - Reload auditd neu dang chay
+      ansible.builtin.shell: |
+        if systemctl is-active --quiet auditd; then
+          service auditd reload
+        fi
+      args:
+        executable: /bin/bash
+      failed_when: false
+      tags: [never, drift]
+
+    # --- 6.2.3.2: Xoa rule user_emulation ---
+    - name: Drift 6.2.3.2 - Xoa tep 50-user_emulation.rules
+      ansible.builtin.file:
+        path: "{{ cis_audit_user_emulation_file }}"
+        state: absent
+      tags: [never, drift]
+
+    - name: Drift 6.2.3.2 - Nap lai audit rules sau khi xoa
+      ansible.builtin.shell: |
+        if ! auditctl -s 2>/dev/null | grep -Eq '^enabled\s+2\b'; then
+          augenrules --load || true
+        fi
+      args:
+        executable: /bin/bash
+      tags: [never, drift]
+
+    # --- 6.3.2: Go cron aide-check (giu nguyen DB /var/lib/aide/aide.db.gz) ---
+    - name: Drift 6.3.2 - Xoa lich cron aide-check
+      ansible.builtin.cron:
+        name: aide-check
+        user: root
+        state: absent
+      tags: [never, drift]
+
+    # --- 7.1.1 & 7.1.5: Quyen tep /etc/passwd va /etc/shadow ---
+    - name: Drift 7.1.1 - Noi long quyen /etc/passwd thanh 0664
+      ansible.builtin.file:
+        path: /etc/passwd
+        mode: "0664"
+      tags: [never, drift]
+
+    - name: Drift 7.1.5 - Noi long quyen /etc/shadow thanh 0640
+      ansible.builtin.file:
+        path: /etc/shadow
+        mode: "0640"
+      tags: [never, drift]
+
+    # --- 7.1.11: Tao tep/thu muc world-writable gia trong /opt/cis_demo_drift ---
+    - name: Drift 7.1.11 - Tao thu muc world-writable thieu sticky bit
+      ansible.builtin.file:
+        path: /opt/cis_demo_drift/ww_dir
+        state: directory
+        owner: root
+        group: root
+        mode: "0777"
+      tags: [never, drift]
+
+    - name: Drift 7.1.11 - Tao tep world-writable gia
+      ansible.builtin.copy:
+        dest: /opt/cis_demo_drift/ww_dir/ww_file.txt
+        content: "CIS 7.1.11 demo drift file\n"
+        owner: root
+        group: root
+        mode: "0666"
+      tags: [never, drift]
+
+    # --- 7.2.8: Noi long quyen home cua ansible_user thanh 0755 (an toan SSH StrictModes) ---
+    - name: Drift 7.2.8 - Lay thu muc home cua {{ ansible_user | default('ansible') }}
+      ansible.builtin.shell: "getent passwd {{ ansible_user | default('ansible') }} | cut -d: -f6"
+      register: _drift_user_home
+      changed_when: false
+      failed_when: false
+      tags: [never, drift]
+
+    - name: Drift 7.2.8 - Dat quyen 0755 cho thu muc home demo
+      ansible.builtin.file:
+        path: "{{ _drift_user_home.stdout | trim }}"
+        state: directory
+        mode: "0755"
+      when: (_drift_user_home.stdout | default('') | trim | length) > 1
+      tags: [never, drift]
+
+    # --- Cleanup (chay doc lap khi can don tep tao gia) ---
+    - name: Cleanup - Xoa cac tep tao gia cua simulate_drift
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/yum.repos.d/zz-cis-demo-drift.repo
+        - /etc/sysctl.d/99-cis-demo-drift.conf
+        - /etc/sudoers.d/98-cis-demo-drift
+        - /opt/cis_demo_drift
+      tags: [never, cleanup]

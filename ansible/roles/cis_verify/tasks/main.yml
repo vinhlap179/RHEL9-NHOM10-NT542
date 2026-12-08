@@ -1,0 +1,148 @@
+---
+# Role kiem tra hang loat 31 muc CIS va thu thap JSON ve Controller
+
+- name: Khoi tao timestamp run_dir neu chua duoc truyen
+  ansible.builtin.command: date +%Y%m%d_%H%M%S
+  register: _cis_verify_ts
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: false
+  when:
+    - (cis_run_dir | default('') | length) == 0
+    - (site_run_dir | default('') | length) == 0
+  tags: [always]
+
+- name: Xac dinh _effective_run_dir
+  ansible.builtin.set_fact:
+    _effective_run_dir: >-
+      {{
+        cis_run_dir
+        if (cis_run_dir | default('') | length) > 0
+        else (
+          site_run_dir
+          if (site_run_dir | default('') | length) > 0
+          else (playbook_dir + '/results/' + _cis_verify_ts.stdout)
+        )
+      }}
+  tags: [always]
+
+- name: Tao thu muc luu ket qua raw tren Controller
+  ansible.builtin.file:
+    path: "{{ _effective_run_dir }}/raw"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  tags: [always]
+
+- name: Tinh danh sach CIS ID can kiem tra theo tags/cis_only
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json, sys
+        controls = json.loads(sys.argv[1])
+        run_tags = set(json.loads(sys.argv[2]))
+        skip_tags = set(json.loads(sys.argv[3]))
+        cis_only = sys.argv[4].strip()
+        if cis_only:
+            print(cis_only)
+            raise SystemExit(0)
+        valid_filter_tags = {c["tag"] for c in controls} | {c["phase_tag"] for c in controls} | {"level1", "level2"}
+        active_filters = (run_tags - {"all", "always"}) & valid_filter_tags
+        active_skips = skip_tags & valid_filter_tags
+        if not active_filters and not active_skips:
+            print("")
+            raise SystemExit(0)
+        selected = []
+        for c in controls:
+            ctags = {c["tag"], c["phase_tag"], c["level_tag"]}
+            if active_filters and not (ctags & active_filters):
+                continue
+            if active_skips and (ctags & active_skips):
+                continue
+            selected.append(c["id"])
+        print(",".join(selected) if selected else "__NONE__")
+      - "{{ cis_controls | to_json }}"
+      - "{{ ansible_run_tags | default(['all']) | to_json }}"
+      - "{{ ansible_skip_tags | default([]) | to_json }}"
+      - "{{ cis_only | default('') }}"
+  register: _cis_filter_calc
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: false
+  tags: [always]
+
+- name: Chay verify_cis.sh tren node RHEL 9 va don tep tam
+  when: (_cis_filter_calc.stdout | trim) != '__NONE__'
+  tags: [always]
+  block:
+    - name: Copy verify_cis.sh tam thoi len node RHEL 9
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/verify_cis.sh"
+        dest: /tmp/.cis_verify_runner.sh
+        mode: "0700"
+
+    - name: Thuc thi verify_cis.sh --json --no-fail
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['/bin/bash', '/tmp/.cis_verify_runner.sh', '--json', '--no-fail']
+            + (['--only', (_cis_filter_calc.stdout | trim)] if (_cis_filter_calc.stdout | trim | length) > 0 else [])
+          }}
+      environment:
+        CIS_APPROVED_NTP: "{{ cis_chrony_approved_sources | join(',') }}"
+        CIS_FAILLOCK_DENY_MAX: "{{ cis_faillock_deny }}"
+        CIS_PWQUALITY_MINLEN: "{{ cis_pwquality_minlen }}"
+        CIS_LOG_DENIED_VALUES: "{{ cis_firewalld_allowed_log_denied | join(',') }}"
+        CIS_CRYPTO_DISALLOWED: "LEGACY"
+      register: _verify_raw
+      changed_when: false
+
+  always:
+    - name: Xoa script verify tam tren node RHEL 9
+      ansible.builtin.file:
+        path: /tmp/.cis_verify_runner.sh
+        state: absent
+
+- name: Phan tich ket qua JSON tu node
+  ansible.builtin.set_fact:
+    _verify_data: "{{ _verify_raw.stdout | from_json }}"
+  when: (_cis_filter_calc.stdout | trim) != '__NONE__'
+  tags: [always]
+
+- name: Luu ket qua verify JSON ve Controller
+  ansible.builtin.copy:
+    dest: "{{ _effective_run_dir }}/raw/{{ inventory_hostname }}_verify_{{ verify_stage | default('standalone') }}.json"
+    content: "{{ _verify_data | to_nice_json(indent=2) }}\n"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  when: (_cis_filter_calc.stdout | trim) != '__NONE__'
+  tags: [always]
+
+- name: Hien thi tom tat ket qua kiem tra tren node
+  ansible.builtin.debug:
+    msg:
+      - "Stage: {{ verify_stage | default('standalone') }} | Host: {{ inventory_hostname }} ({{ _verify_data.os }})"
+      - "Ket qua: {{ _verify_data.summary.pass }}/{{ _verify_data.summary.total }} PASS (L1: {{ _verify_data.summary.l1_pass }}/{{ _verify_data.summary.l1_total }}, L2: {{ _verify_data.summary.l2_pass }}/{{ _verify_data.summary.l2_total }}) | FAIL: {{ _verify_data.summary.fail }}"
+      - "Cac muc FAIL: {{ _verify_data.results | selectattr('status', 'equalto', 'FAIL') | map(attribute='id') | list }}"
+  when: (_cis_filter_calc.stdout | trim) != '__NONE__'
+  tags: [always]
+
+- name: Xac nhan dat tat ca cac muc khi bat che do strict (cis_verify_strict=true)
+  ansible.builtin.assert:
+    that:
+      - (_verify_data.summary.fail | int) == 0
+    fail_msg: >-
+      Node {{ inventory_hostname }} co {{ _verify_data.summary.fail }} muc CIS FAIL:
+      {{ _verify_data.results | selectattr('status', 'equalto', 'FAIL') | map(attribute='id') | join(', ') }}
+    success_msg: "Node {{ inventory_hostname }} dat {{ _verify_data.summary.pass }}/{{ _verify_data.summary.total }} muc CIS!"
+  when:
+    - (_cis_filter_calc.stdout | trim) != '__NONE__'
+    - cis_verify_strict | default(false) | bool
+  tags: [always]

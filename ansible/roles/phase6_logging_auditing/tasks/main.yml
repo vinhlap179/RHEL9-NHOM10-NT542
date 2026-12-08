@@ -1,95 +1,132 @@
 ---
-# Chuong 6 - Logging and Auditing (CIS RHEL 9 Benchmark v3.0.0, Level 1, Automated)
-# --- 6.1.2.2 Ensure rsyslog service is enabled and active
-- name: 6.1.2.2 - Cài rsyslog
+# Chuong 6 - Logging and Auditing (CIS RHEL 9 Benchmark v3.0.0, Automated)
+# --- 6.1.2.2 Ensure rsyslog service is enabled and active (Level 1) ---
+- name: 6.1.2.2 - Cai rsyslog
   ansible.builtin.dnf:
     name: rsyslog
     state: present
-  tags: [cis_6_1_2_2]
+  tags: [phase6, cis_6_1_2_2, level1]
 
-- name: 6.1.2.2 - Bật và chạy rsyslog
-  ansible.builtin.service:
+- name: 6.1.2.2 - Unmask, bat va chay rsyslog
+  ansible.builtin.systemd:
     name: rsyslog
+    masked: false
     state: started
     enabled: true
-  tags: [cis_6_1_2_2]
+  tags: [phase6, cis_6_1_2_2, level1]
 
-# --- 6.2.1.4 Ensure auditd service is enabled and active
-- name: 6.2.1.4 - Cài gói audit
+# --- 6.2.1.4 Ensure auditd service is enabled and active (Level 2) ---
+- name: 6.2.1.4 - Cai goi audit
   ansible.builtin.dnf:
     name: audit
     state: present
-  tags: [cis_6_2_1_4]
+  tags: [phase6, cis_6_2_1_4, level2]
 
-- name: 6.2.1.4 - Bật và chạy auditd
-  ansible.builtin.service:
+- name: 6.2.1.4 - Unmask, bat va chay auditd
+  ansible.builtin.systemd:
     name: auditd
+    masked: false
     state: started
     enabled: true
-  tags: [cis_6_2_1_4]
+  tags: [phase6, cis_6_2_1_4, level2]
 
-# --- 6.2.2.2 Ensure audit logs are not automatically deleted
-- name: 6.2.2.2 - Đặt max_log_file_action = keep_logs
+# --- 6.2.2.2 Ensure audit logs are not automatically deleted (Level 2) ---
+- name: 6.2.2.2 - Dat max_log_file_action = {{ cis_audit_max_log_file_action }}
   ansible.builtin.lineinfile:
     path: /etc/audit/auditd.conf
-    regexp: '^\s*max_log_file_action\s*='
-    line: max_log_file_action = keep_logs
-  register: auditd_conf
-  tags: [cis_6_2_2_2]
+    regexp: '^\s*#?\s*max_log_file_action\s*='
+    line: "max_log_file_action = {{ cis_audit_max_log_file_action }}"
+  notify: Reload auditd
+  tags: [phase6, cis_6_2_2_2, level2]
 
-- name: 6.2.2.2 - Nạp lại cấu hình auditd khi có thay đổi
-  ansible.builtin.command: service auditd reload
-  when: auditd_conf.changed
-  tags: [cis_6_2_2_2]
+# --- 6.2.3.2 Ensure actions as another user are always logged (Level 2) ---
+- name: 6.2.3.2 - Xac dinh syscall execve/execveat ho tro theo kien truc b64/b32
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for ARCH in b64 b32; do
+      CALLS=""
+      for C in execve execveat; do
+        if ausyscall "$ARCH" "$C" >/dev/null 2>&1; then
+          CALLS="${CALLS:+$CALLS,}$C"
+        fi
+      done
+      if [ -n "$CALLS" ]; then
+        printf '%s\n' "-a always,exit -F arch=$ARCH -C euid!=uid -F auid!=unset -S $CALLS -k user_emulation"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: ue_rules_gen
+  changed_when: false
+  tags: [phase6, cis_6_2_3_2, level2]
 
-# --- 6.2.3.2 Ensure actions as another user are always logged
-- name: 6.2.3.2 - Ghi rule theo dõi hành động dưới danh nghĩa người dùng khác
+- name: 6.2.3.2 - Ghi rule theo doi hanh dong duoi danh nghia nguoi dung khac
   ansible.builtin.copy:
-    dest: /etc/audit/rules.d/50-user_emulation.rules
-    content: |
-      -a always,exit -F arch=b64 -C euid!=uid -F auid!=unset -S execve,execveat -k user_emulation
-      -a always,exit -F arch=b32 -C euid!=uid -F auid!=unset -S execve,execveat -k user_emulation
+    dest: "{{ cis_audit_user_emulation_file }}"
+    content: "{{ ue_rules_gen.stdout }}\n"
     owner: root
     group: root
     mode: "0640"
-  register: ue_rules
-  tags: [cis_6_2_3_2]
+  notify: Load audit rules
+  tags: [phase6, cis_6_2_3_2, level2]
 
-- name: 6.2.3.2 - Nạp lại rule audit khi có thay đổi
-  ansible.builtin.command: augenrules --load
-  when: ue_rules.changed
-  tags: [cis_6_2_3_2]
+- name: 6.2.3.2 - Kiem tra rule user_emulation da duoc nap vao runtime chua
+  ansible.builtin.shell: "auditctl -l 2>/dev/null | grep -q 'user_emulation'"
+  args:
+    executable: /bin/bash
+  register: ue_runtime_check
+  changed_when: false
+  failed_when: false
+  tags: [phase6, cis_6_2_3_2, level2]
 
-# --- 6.3.2 Ensure filesystem integrity is regularly checked
-- name: 6.3.2 - Cài aide và cronie
+- name: 6.2.3.2 - Nap rule audit vao runtime neu chua co trong auditctl -l
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if auditctl -s 2>/dev/null | grep -Eq '^enabled\s+2\b'; then
+      echo "AUDIT_LOCKED_REBOOT_REQUIRED"
+    else
+      augenrules --load
+      echo "LOADED"
+    fi
+  args:
+    executable: /bin/bash
+  register: ue_runtime_load
+  when: ue_runtime_check.rc != 0
+  changed_when: "'LOADED' in ue_runtime_load.stdout"
+  tags: [phase6, cis_6_2_3_2, level2]
+
+# --- 6.3.2 Ensure filesystem integrity is regularly checked (Level 1) ---
+- name: 6.3.2 - Cai aide va cronie
   ansible.builtin.dnf:
     name:
       - aide
       - cronie
     state: present
-  tags: [cis_6_3_2]
+  tags: [phase6, cis_6_3_2, level1]
 
-- name: 6.3.2 - Khởi tạo cơ sở dữ liệu AIDE (mất vài phút)
+- name: 6.3.2 - Khoi tao co so du lieu AIDE (bo qua khi cis_skip_aide_init=true)
   ansible.builtin.command: /usr/sbin/aide --init
   args:
     creates: /var/lib/aide/aide.db.new.gz
   async: 1800
   poll: 15
-  tags: [cis_6_3_2]
+  when: not (cis_skip_aide_init | bool)
+  tags: [phase6, cis_6_3_2, level1]
 
-- name: 6.3.2 - Kích hoạt cơ sở dữ liệu AIDE
+- name: 6.3.2 - Kich hoat co so du lieu AIDE
   ansible.builtin.copy:
     src: /var/lib/aide/aide.db.new.gz
     dest: /var/lib/aide/aide.db.gz
     remote_src: true
     force: false
-  tags: [cis_6_3_2]
+  when: not (cis_skip_aide_init | bool)
+  tags: [phase6, cis_6_3_2, level1]
 
-- name: 6.3.2 - Lập lịch kiểm tra AIDE hằng ngày lúc 05:00
+- name: 6.3.2 - Lap lich kiem tra AIDE hang ngay qua cron
   ansible.builtin.cron:
     name: aide-check
-    minute: "0"
-    hour: "5"
-    job: /usr/sbin/aide --check
+    minute: "{{ cis_aide_cron_minute }}"
+    hour: "{{ cis_aide_cron_hour }}"
+    job: "{{ cis_aide_cron_job }}"
     user: root
-  tags: [cis_6_3_2]
+  tags: [phase6, cis_6_3_2, level1]
