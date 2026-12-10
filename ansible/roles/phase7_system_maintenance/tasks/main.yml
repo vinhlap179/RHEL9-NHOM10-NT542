@@ -25,7 +25,7 @@
     l_smask=01000
     a_path=(-path "*/containers/storage/*" -o -path "*/containerd/*" -o -path "*/kubelet/*" -o -path "*/docker/*" -o -path "/sys/*" -o -path "/snap/*" -o -path "/boot/efi/*")
     l_exclude="nfs|proc|cifs|smb|vfat|iso9660|efivarfs|selinuxfs|ncpfs"
-    l_exclude2="/run|/tmp|/var/tmp"
+    l_exclude2='\/run|\/tmp|\/var\/tmp'
     while IFS= read -r l_mount; do
       [ -n "$l_mount" ] || continue
       while IFS= read -r -d '' l_file; do

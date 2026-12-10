@@ -83,14 +83,15 @@
     for f in "${files[@]}"; do
       [ -f "$f" ] && [ ! -L "$f" ] || continue
       if awk '
+        BEGIN { found = 0 }
         /^[[:space:]]*kernel\.randomize_va_space[[:space:]]*=/ {
           val=$0
           sub(/^[^=]*=/, "", val)
           sub(/#.*/, "", val)
           gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
-          if (val != "2") exit 0
+          if (val != "2") { found = 1; exit }
         }
-        END { exit 1 }
+        END { exit (found ? 0 : 1) }
       ' "$f"; then
         sed -ri '/^\s*kernel\.randomize_va_space\s*=/ {
           /^\s*kernel\.randomize_va_space\s*=\s*2(\s*(#.*)?)?$/! s/^/# CIS_OVERRIDDEN: /

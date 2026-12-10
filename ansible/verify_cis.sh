@@ -108,7 +108,7 @@ record_result() {
     "$(b64_encode "$expected")" \
     "$(b64_encode "$actual")" \
     "$(b64_encode "$note")" \
-    "$(b64_encode "$evidence")" >> "$RESULTS_FILE"
+    "$(printf '%b' "$evidence" | base64 | tr -d '\n')" >> "$RESULTS_FILE"
 }
 
 csv_contains() {

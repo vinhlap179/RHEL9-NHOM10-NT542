@@ -35,7 +35,7 @@ cis_pwquality_minlen: 14
 # --- Phase 6: Logging and Auditing ---
 cis_audit_max_log_file_action: keep_logs
 cis_audit_user_emulation_file: /etc/audit/rules.d/50-user_emulation.rules
-cis_skip_aide_init: false
+cis_skip_aide_init: true
 cis_aide_cron_minute: "0"
 cis_aide_cron_hour: "5"
 cis_aide_cron_job: /usr/sbin/aide --check
@@ -52,6 +52,10 @@ cis_openscap_ignore_install_error: true
 cis_drift_include_crypto: true
 cis_drift_install_packages: false
 cis_verify_strict: false
+
+# --- Mac dinh cho site.yml (chay gon: ansible-playbook site.yml) ---
+run_functional: true
+run_openscap: true
 
 # --- Metadata day du 31 muc CIS RHEL 9 v3.0.0 ---
 cis_controls:

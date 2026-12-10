@@ -1,9 +1,4 @@
----
-# Kiem tra hang loat 31 muc CIS tren toan bo node va tu dong xuat bao cao
-# Cach chay:
-#   ansible-playbook verify.yml
-#   ansible-playbook verify.yml --tags phase5
-#   ansible-playbook verify.yml -e cis_verify_strict=true
+
 - name: CIS RHEL 9 v3.0.0 - Automated Batch Verification
   hosts: rhel9
   become: true
